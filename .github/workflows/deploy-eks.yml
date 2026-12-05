@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  id-token: write
   contents: read
 
 concurrency:
@@ -25,21 +26,27 @@ jobs:
           - service: frontend
             context: frontend
             repository: neokart-frontend
+            build_args: --build-arg VITE_API_URL=/api
           - service: api-gateway
             context: api-gateway
             repository: neokart-api-gateway
+            build_args: ""
           - service: auth-service
             context: services/auth-service
             repository: neokart-auth-service
+            build_args: ""
           - service: catalog-service
             context: services/catalog-service
             repository: neokart-catalog-service
+            build_args: ""
           - service: order-service
             context: services/order-service
             repository: neokart-order-service
+            build_args: ""
           - service: notification-worker
             context: services/notification-worker
             repository: neokart-notification-worker
+            build_args: ""
 
     steps:
       - name: Check out source
@@ -48,8 +55,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION || 'ap-south-1' }}
 
       - name: Log in to Amazon ECR
@@ -62,8 +68,9 @@ jobs:
           ECR_REPOSITORY: ${{ matrix.repository }}
           IMAGE_TAG: ${{ github.sha }}
           BUILD_CONTEXT: ${{ matrix.context }}
+          BUILD_ARGS: ${{ matrix.build_args }}
         run: |
-          docker build \
+          docker build $BUILD_ARGS \
             --tag "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" \
             --tag "$ECR_REGISTRY/$ECR_REPOSITORY:latest" \
             "$BUILD_CONTEXT"
@@ -83,8 +90,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION || 'ap-south-1' }}
 
       - name: Set up Helm
@@ -101,18 +107,45 @@ jobs:
       - name: Update kubeconfig
         env:
           AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
-          EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'neokart-eks' }}
+          EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'neokart-prod-eks' }}
         run: aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER_NAME"
 
-      - name: Deploy Helm release
+      - name: Deploy to EKS
         env:
           ECR_REGISTRY: ${{ steps.registry.outputs.uri }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          helm upgrade --install neokart infra/helm/neokart \
-            --namespace neokart \
-            --create-namespace \
-            --set-string image.registry="$ECR_REGISTRY" \
-            --set-string image.tag="$IMAGE_TAG" \
-            --atomic \
-            --timeout 5m
+          if [ -f ./helm/neokart/Chart.yaml ]; then
+            if helm status neokart -n neokart >/dev/null 2>&1; then
+              helm upgrade neokart ./helm/neokart \
+                --namespace neokart \
+                --reuse-values \
+                --set-string image.registry="$ECR_REGISTRY" \
+                --set-string image.tag="$IMAGE_TAG" \
+                --atomic \
+                --timeout 8m
+            else
+              helm upgrade --install neokart ./helm/neokart \
+                --namespace neokart \
+                --create-namespace \
+                --set-string image.registry="$ECR_REGISTRY" \
+                --set-string image.tag="$IMAGE_TAG" \
+                --atomic \
+                --timeout 8m
+            fi
+          elif helm status neokart -n neokart >/dev/null 2>&1; then
+            for svc in frontend api-gateway auth-service catalog-service order-service notification-worker; do
+              kubectl -n neokart set image "deployment/$svc" "$svc=$ECR_REGISTRY/neokart-$svc:$IMAGE_TAG"
+            done
+            for svc in frontend api-gateway auth-service catalog-service order-service notification-worker; do
+              kubectl -n neokart rollout status "deployment/$svc" --timeout=5m
+            done
+          else
+            helm upgrade --install neokart infra/helm/neokart \
+              --namespace neokart \
+              --create-namespace \
+              --set-string image.registry="$ECR_REGISTRY" \
+              --set-string image.tag="$IMAGE_TAG" \
+              --atomic \
+              --timeout 8m
+          fi
