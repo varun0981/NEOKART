@@ -1,0 +1,90 @@
+{{- range $name, $workload := .Values.workloads }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    app.kubernetes.io/part-of: neokart
+spec:
+  replicas: {{ $workload.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+        app.kubernetes.io/part-of: neokart
+    spec:
+      containers:
+        - name: {{ $name }}
+          image: {{ index $.Values.images $workload.image | quote }}
+          imagePullPolicy: IfNotPresent
+          {{- if $workload.port }}
+          ports:
+            - name: http
+              containerPort: {{ $workload.port }}
+              protocol: TCP
+          {{- end }}
+          {{- if or $workload.env $workload.secretEnv }}
+          env:
+            {{- range $workload.env }}
+            - name: {{ .name }}
+              value: {{ .value | quote }}
+            {{- end }}
+            {{- if eq $name "api-gateway" }}
+            - name: CORS_ORIGIN
+              value: {{ printf "https://%s" $.Values.ingress.host | quote }}
+            {{- end }}
+            {{- range $workload.secretEnv }}
+            - name: {{ .name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.runtimeSecret }}
+                  key: {{ .key }}
+            {{- end }}
+          {{- end }}
+          {{- if $workload.port }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 1000m
+              memory: 512Mi
+          {{- end }}
+{{- if $workload.port }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+  ports:
+    - name: http
+      port: {{ $workload.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}
+{{- end }}
