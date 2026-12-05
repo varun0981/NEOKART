@@ -5,7 +5,7 @@ import rateLimit from "express-rate-limit";
 import { createProxyMiddleware } from "http-proxy-middleware";
 
 const app = express();
-const port = Number(process.env.PORT || 4000);
+const port = Number(process.env.PORT || 8000);
 const services = {
   auth: process.env.AUTH_SERVICE_URL || "http://localhost:3001",
   catalog: process.env.CATALOG_SERVICE_URL || "http://localhost:3002",

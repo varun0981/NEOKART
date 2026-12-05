@@ -1,0 +1,29 @@
+{{- $autoscaled := list "catalog-service" "order-service" }}
+{{- range $name := $autoscaled }}
+{{- $workload := index $.Values.workloads $name }}
+{{- if and $workload.enabled $workload.autoscaling $workload.autoscaling.enabled }}
+{{- $labels := include "neokart.componentLabels" (dict "root" $ "component" $name) }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $name }}
+  minReplicas: {{ $workload.autoscaling.minReplicas | default 2 }}
+  maxReplicas: {{ $workload.autoscaling.maxReplicas | default 6 }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $workload.autoscaling.targetCPUUtilizationPercentage | default 70 }}
+{{- end }}
+{{- end }}

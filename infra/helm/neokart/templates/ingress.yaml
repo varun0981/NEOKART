@@ -24,7 +24,7 @@ spec:
               service:
                 name: api-gateway
                 port:
-                  number: 4000
+                  number: 8000
           - path: /
             pathType: Prefix
             backend:

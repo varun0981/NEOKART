@@ -1,0 +1,184 @@
+# Default values for NEOKART (local Kubernetes: Docker Desktop / Minikube / Kind).
+# For AWS EKS production overrides, layer values-prod.yaml:
+#   helm upgrade --install neokart ./helm/neokart -n neokart --create-namespace -f ./helm/neokart/values-prod.yaml
+
+image:
+  # Leave empty for locally built images (e.g. scripts/build-images.sh).
+  # Set to an ECR registry URI for AWS EKS (see values-prod.yaml).
+  registry: ""
+  tag: "latest"
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  automountServiceAccountToken: false
+
+config:
+  nodeEnv: "production"
+  authServiceUrl: "http://auth-service:3001"
+  catalogServiceUrl: "http://catalog-service:3002"
+  orderServiceUrl: "http://order-service:3003"
+  corsOrigin: "http://localhost,http://localhost:8080,http://neokart.local"
+
+secrets:
+  # Set create: false and specify existingSecret when managing secrets externally (e.g. AWS Secrets Manager / ESO).
+  create: true
+  existingSecret: ""
+  name: "neokart-secrets"
+  jwtSecret: "neokart-local-dev-jwt-secret-change-in-production"
+  authDatabaseUrl: "postgres://neokart:neokart_local_password@postgres:5432/auth_db"
+  catalogDatabaseUrl: "postgres://neokart:neokart_local_password@postgres:5432/catalog_db"
+  orderDatabaseUrl: "postgres://neokart:neokart_local_password@postgres:5432/order_db"
+  redisUrl: "redis://redis:6379"
+  rabbitmqUrl: "amqp://neokart:neokart_local_password@rabbitmq:5672"
+
+ingress:
+  enabled: true
+  # Supported providers: "nginx" (local Kubernetes) or "alb" (AWS Load Balancer Controller on EKS).
+  provider: nginx
+  className: nginx
+  host: neokart.local
+  tls: []
+  #  - secretName: neokart-tls
+  #    hosts:
+  #      - neokart.local
+  nginxAnnotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "64k"
+  albAnnotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}]'
+    alb.ingress.kubernetes.io/healthcheck-path: /health
+    alb.ingress.kubernetes.io/success-codes: "200"
+  extraAnnotations: {}
+
+defaultResources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+workloads:
+  frontend:
+    enabled: true
+    repository: neokart-frontend
+    replicas: 1
+    port: 80
+    serviceType: ClusterIP
+    # nginx:alpine binds privileged port 80 as root before spawning worker processes.
+    securityContext:
+      allowPrivilegeEscalation: false
+    probes:
+      path: /health
+      livenessInitialDelaySeconds: 10
+      livenessPeriodSeconds: 15
+      readinessInitialDelaySeconds: 5
+      readinessPeriodSeconds: 10
+
+  api-gateway:
+    enabled: true
+    repository: neokart-api-gateway
+    replicas: 1
+    port: 8000
+    serviceType: ClusterIP
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 1000
+      runAsGroup: 1000
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+    probes:
+      path: /health
+      livenessInitialDelaySeconds: 15
+      livenessPeriodSeconds: 20
+      readinessInitialDelaySeconds: 5
+      readinessPeriodSeconds: 10
+
+  auth-service:
+    enabled: true
+    repository: neokart-auth-service
+    replicas: 1
+    port: 3001
+    serviceType: ClusterIP
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 1000
+      runAsGroup: 1000
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+    probes:
+      path: /health
+      livenessInitialDelaySeconds: 15
+      livenessPeriodSeconds: 20
+      readinessInitialDelaySeconds: 5
+      readinessPeriodSeconds: 10
+
+  catalog-service:
+    enabled: true
+    repository: neokart-catalog-service
+    replicas: 2
+    port: 3002
+    serviceType: ClusterIP
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 1000
+      runAsGroup: 1000
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+    probes:
+      path: /health
+      livenessInitialDelaySeconds: 15
+      livenessPeriodSeconds: 20
+      readinessInitialDelaySeconds: 5
+      readinessPeriodSeconds: 10
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+
+  order-service:
+    enabled: true
+    repository: neokart-order-service
+    replicas: 2
+    port: 3003
+    serviceType: ClusterIP
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 1000
+      runAsGroup: 1000
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+    probes:
+      path: /health
+      livenessInitialDelaySeconds: 15
+      livenessPeriodSeconds: 20
+      readinessInitialDelaySeconds: 5
+      readinessPeriodSeconds: 10
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+
+  notification-worker:
+    enabled: true
+    repository: neokart-notification-worker
+    replicas: 1
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 1000
+      runAsGroup: 1000
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL

@@ -21,7 +21,7 @@ spec:
     spec:
       containers:
         - name: {{ $name }}
-          image: {{ index $.Values.images $workload.image | quote }}
+          image: {{ printf "%s/%s:%s" $.Values.image.registry (index $.Values.images $workload.image) $.Values.image.tag | quote }}
           imagePullPolicy: IfNotPresent
           {{- if $workload.port }}
           ports:

@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:17-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-neokart}
@@ -114,13 +114,13 @@ services:
     build: ./api-gateway
     restart: unless-stopped
     environment:
-      PORT: 4000
+      PORT: ${GATEWAY_PORT:-8000}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080,http://localhost:5173}
       AUTH_SERVICE_URL: http://auth-service:3001
       CATALOG_SERVICE_URL: http://catalog-service:3002
       ORDER_SERVICE_URL: http://order-service:3003
     ports:
-      - "4000:4000"
+      - "${GATEWAY_PORT:-8000}:${GATEWAY_PORT:-8000}"
     depends_on:
       auth-service:
         condition: service_healthy
@@ -128,17 +128,23 @@ services:
         condition: service_healthy
       order-service:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:'+(process.env.PORT||8000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 4s
+      retries: 10
 
   frontend:
     build:
       context: ./frontend
       args:
-        VITE_API_URL: ${VITE_API_URL:-http://localhost:4000}
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:${GATEWAY_PORT:-8000}}
     restart: unless-stopped
     ports:
       - "8080:80"
     depends_on:
-      - api-gateway
+      api-gateway:
+        condition: service_healthy
 
 volumes:
   postgres_data:

@@ -1,0 +1,157 @@
+{{- $components := list "frontend" "api-gateway" "auth-service" "catalog-service" "order-service" "notification-worker" }}
+{{- $configName := include "neokart.configMapName" . }}
+{{- $secretName := include "neokart.secretName" . }}
+{{- $configChecksum := include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum }}
+{{- $secretChecksum := "" }}
+{{- if and $.Values.secrets.create (not $.Values.secrets.existingSecret) }}
+{{- $secretChecksum = include (print $.Template.BasePath "/secret.yaml") $ | sha256sum }}
+{{- end }}
+{{- range $name := $components }}
+{{- $workload := index $.Values.workloads $name }}
+{{- if $workload.enabled }}
+{{- $labels := include "neokart.componentLabels" (dict "root" $ "component" $name) }}
+{{- $selectorLabels := include "neokart.componentSelectorLabels" (dict "root" $ "component" $name) }}
+{{- $resources := $workload.resources | default $.Values.defaultResources }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  replicas: {{ $workload.replicas | default 1 }}
+  selector:
+    matchLabels:
+      {{- $selectorLabels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $labels | nindent 8 }}
+      annotations:
+        checksum/config: {{ $configChecksum | quote }}
+        {{- if $secretChecksum }}
+        checksum/secret: {{ $secretChecksum | quote }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: {{ $.Values.serviceAccount.automountServiceAccountToken }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "neokart.image" (dict "root" $ "workload" $workload) | quote }}
+          imagePullPolicy: {{ $workload.pullPolicy | default $.Values.image.pullPolicy }}
+          {{- if $workload.port }}
+          ports:
+            - name: http
+              containerPort: {{ $workload.port }}
+              protocol: TCP
+          {{- end }}
+          env:
+            - name: NODE_ENV
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ $configName }}
+                  key: NODE_ENV
+            {{- if $workload.port }}
+            {{- if ne $name "frontend" }}
+            - name: PORT
+              value: {{ $workload.port | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if eq $name "api-gateway" }}
+            - name: AUTH_SERVICE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ $configName }}
+                  key: AUTH_SERVICE_URL
+            - name: CATALOG_SERVICE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ $configName }}
+                  key: CATALOG_SERVICE_URL
+            - name: ORDER_SERVICE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ $configName }}
+                  key: ORDER_SERVICE_URL
+            - name: CORS_ORIGIN
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ $configName }}
+                  key: CORS_ORIGIN
+            {{- else if eq $name "auth-service" }}
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: JWT_SECRET
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: AUTH_DATABASE_URL
+            {{- else if eq $name "catalog-service" }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: CATALOG_DATABASE_URL
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: REDIS_URL
+            {{- else if eq $name "order-service" }}
+            - name: CATALOG_SERVICE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ $configName }}
+                  key: CATALOG_SERVICE_URL
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: ORDER_DATABASE_URL
+            - name: RABBITMQ_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: RABBITMQ_URL
+            {{- else if eq $name "notification-worker" }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: ORDER_DATABASE_URL
+            - name: RABBITMQ_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: RABBITMQ_URL
+            {{- end }}
+          {{- if $workload.port }}
+          livenessProbe:
+            httpGet:
+              path: {{ $workload.probes.path | default "/health" }}
+              port: http
+            initialDelaySeconds: {{ $workload.probes.livenessInitialDelaySeconds | default 15 }}
+            periodSeconds: {{ $workload.probes.livenessPeriodSeconds | default 20 }}
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: {{ $workload.probes.path | default "/health" }}
+              port: http
+            initialDelaySeconds: {{ $workload.probes.readinessInitialDelaySeconds | default 5 }}
+            periodSeconds: {{ $workload.probes.readinessPeriodSeconds | default 10 }}
+            timeoutSeconds: 3
+            failureThreshold: 3
+          {{- end }}
+          resources:
+            {{- toYaml $resources | nindent 12 }}
+          {{- if $workload.securityContext }}
+          securityContext:
+            {{- toYaml $workload.securityContext | nindent 12 }}
+          {{- end }}
+{{- end }}
+{{- end }}

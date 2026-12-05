@@ -1,5 +1,9 @@
 runtimeSecret: neokart-runtime
 
+image:
+  registry: ghcr.io/example
+  tag: "1.0.0"
+
 ingress:
   enabled: true
   className: nginx
@@ -7,18 +11,18 @@ ingress:
   tlsSecret: neokart-tls
 
 images:
-  gateway: ghcr.io/example/neokart-api-gateway:1.0.0
-  auth: ghcr.io/example/neokart-auth-service:1.0.0
-  catalog: ghcr.io/example/neokart-catalog-service:1.0.0
-  order: ghcr.io/example/neokart-order-service:1.0.0
-  worker: ghcr.io/example/neokart-notification-worker:1.0.0
-  frontend: ghcr.io/example/neokart-frontend:1.0.0
+  gateway: neokart-api-gateway
+  auth: neokart-auth-service
+  catalog: neokart-catalog-service
+  order: neokart-order-service
+  worker: neokart-notification-worker
+  frontend: neokart-frontend
 
 workloads:
   api-gateway:
     image: gateway
     replicas: 2
-    port: 4000
+    port: 8000
     env:
       - name: AUTH_SERVICE_URL
         value: http://auth-service:3001

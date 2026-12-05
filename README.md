@@ -11,7 +11,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Open the storefront at [http://localhost:8080](http://localhost:8080). The API gateway is on port `4000`; RabbitMQ management is on `15672` (`neokart` and the local password from `.env`). Postgres, Redis and RabbitMQ data persist in named Docker volumes. Seed products are inserted automatically by the catalog service on startup.
+Open the storefront at [http://localhost:8080](http://localhost:8080). The API gateway is on port `8000`; RabbitMQ management is on `15672` (`neokart` and the local password from `.env`). PostgreSQL, Redis and RabbitMQ data persist in named Docker volumes. Seed products are inserted automatically by the catalog service on startup.
 
 For frontend-only work, install dependencies from the workspace root with `npm install`, then run `npm run dev`. The Vite app uses the seeded preview catalog when the API is offline.
 
@@ -20,7 +20,7 @@ For frontend-only work, install dependencies from the workspace root with `npm i
 | Component | Port | Responsibility |
 | --- | ---: | --- |
 | Frontend | 8080 (Vite: 5173) | Storefront, account UI, cart, checkout and order tracker |
-| API gateway | 4000 | Rate-limited reverse proxy and security headers |
+| API gateway | 8000 | Rate-limited reverse proxy and security headers |
 | Auth service | 3001 | Accounts, JWTs and saved Indian addresses (`auth_db`) |
 | Catalog service | 3002 | Seeded products, categories, search and Redis cache (`catalog_db`) |
 | Order service | 3003 | Server-priced checkout, order history and transactional outbox (`order_db`) |

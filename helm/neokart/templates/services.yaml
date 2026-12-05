@@ -1,0 +1,25 @@
+{{- $services := list "frontend" "api-gateway" "auth-service" "catalog-service" "order-service" }}
+{{- range $name := $services }}
+{{- $workload := index $.Values.workloads $name }}
+{{- if and $workload.enabled $workload.port }}
+{{- $labels := include "neokart.componentLabels" (dict "root" $ "component" $name) }}
+{{- $selectorLabels := include "neokart.componentSelectorLabels" (dict "root" $ "component" $name) }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  type: {{ $workload.serviceType | default "ClusterIP" }}
+  selector:
+    {{- $selectorLabels | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $workload.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}
+{{- end }}
