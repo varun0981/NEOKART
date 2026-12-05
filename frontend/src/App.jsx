@@ -6,7 +6,8 @@ import {
 } from "lucide-react";
 import { demoProducts } from "./catalog.js";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const rawApiUrl = (import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? "http://localhost:8000" : "")).trim().replace(/\/+$/, "");
+const API_URL = rawApiUrl === "/api" ? "" : rawApiUrl;
 const CATEGORIES = ["All Deals", "Electronics", "Cyber Gear", "Home Studio", "Wearables", "Audio", "Best Sellers"];
 const formatINR = (amount) => new Intl.NumberFormat("en-IN", {
   style: "currency", currency: "INR", maximumFractionDigits: 0

@@ -64,7 +64,7 @@ aws ecr get-login-password --region ap-south-1 | docker login --username AWS --p
 cd ../..
 IMAGE_TAG="1.0.0"
 
-docker build --platform linux/amd64 --build-arg VITE_API_URL=/api -t "$ECR_REGISTRY/neokart-frontend:$IMAGE_TAG" ./frontend
+docker build --platform linux/amd64 --build-arg VITE_API_URL="" -t "$ECR_REGISTRY/neokart-frontend:$IMAGE_TAG" ./frontend
 docker build --platform linux/amd64 -t "$ECR_REGISTRY/neokart-api-gateway:$IMAGE_TAG" ./api-gateway
 docker build --platform linux/amd64 -t "$ECR_REGISTRY/neokart-auth-service:$IMAGE_TAG" ./services/auth-service
 docker build --platform linux/amd64 -t "$ECR_REGISTRY/neokart-catalog-service:$IMAGE_TAG" ./services/catalog-service

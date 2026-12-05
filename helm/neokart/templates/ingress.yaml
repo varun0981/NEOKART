@@ -27,9 +27,18 @@ spec:
   tls:
     {{- toYaml .Values.ingress.tls | nindent 4 }}
   {{- end }}
+{{- $hosts := list }}
+{{- if .Values.ingress.host }}
+{{- $hosts = append $hosts .Values.ingress.host }}
+{{- end }}
+{{- range .Values.ingress.hosts }}
+{{- if and . (not (has . $hosts)) }}
+{{- $hosts = append $hosts . }}
+{{- end }}
+{{- end }}
   rules:
-    {{- if .Values.ingress.host }}
-    - host: {{ .Values.ingress.host | quote }}
+    {{- range $host := $hosts }}
+    - host: {{ $host | quote }}
       http:
         paths:
           - path: /api
@@ -47,7 +56,7 @@ spec:
                 port:
                   number: 80
     {{- end }}
-    {{- if or (not .Values.ingress.host) (eq .Values.ingress.provider "alb") }}
+    {{- if or (eq (len $hosts) 0) (eq .Values.ingress.provider "alb") }}
     - http:
         paths:
           - path: /api

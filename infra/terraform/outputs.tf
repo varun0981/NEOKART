@@ -17,6 +17,9 @@ locals {
     } : {}
   )
 
+  ingress_hosts  = startswith(var.domain_name, "www.") ? [var.domain_name] : [var.domain_name, "www.${var.domain_name}"]
+  cors_protocol  = var.acm_certificate_arn != "" ? "https" : "http"
+
   helm_prod_values = {
     image = {
       registry   = local.ecr_registry_url
@@ -28,7 +31,7 @@ locals {
       authServiceUrl    = "http://auth-service:3001"
       catalogServiceUrl = "http://catalog-service:3002"
       orderServiceUrl   = "http://order-service:3003"
-      corsOrigin        = var.acm_certificate_arn != "" ? "https://${var.domain_name}" : "http://${var.domain_name}"
+      corsOrigin        = join(",", [for host in local.ingress_hosts : "${local.cors_protocol}://${host}"])
     }
     secrets = {
       create             = true
@@ -46,6 +49,7 @@ locals {
       provider       = "alb"
       className      = "alb"
       host           = var.domain_name
+      hosts          = local.ingress_hosts
       albAnnotations = local.alb_annotations
     }
     workloads = {

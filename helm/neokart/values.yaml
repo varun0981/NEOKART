@@ -37,6 +37,7 @@ ingress:
   provider: nginx
   className: nginx
   host: neokart.local
+  hosts: []
   tls: []
   #  - secretName: neokart-tls
   #    hosts:
