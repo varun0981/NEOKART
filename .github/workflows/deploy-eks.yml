@@ -1,0 +1,118 @@
+name: Deploy to EKS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: neokart-eks-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    name: Build and push ${{ matrix.service }}
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: frontend
+            context: frontend
+            repository: neokart-frontend
+          - service: api-gateway
+            context: api-gateway
+            repository: neokart-api-gateway
+          - service: auth-service
+            context: services/auth-service
+            repository: neokart-auth-service
+          - service: catalog-service
+            context: services/catalog-service
+            repository: neokart-catalog-service
+          - service: order-service
+            context: services/order-service
+            repository: neokart-order-service
+          - service: notification-worker
+            context: services/notification-worker
+            repository: neokart-notification-worker
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-south-1' }}
+
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image tags
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: ${{ matrix.repository }}
+          IMAGE_TAG: ${{ github.sha }}
+          BUILD_CONTEXT: ${{ matrix.context }}
+        run: |
+          docker build \
+            --tag "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" \
+            --tag "$ECR_REGISTRY/$ECR_REPOSITORY:latest" \
+            "$BUILD_CONTEXT"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:latest"
+
+  deploy:
+    name: Deploy to EKS
+    if: github.ref == 'refs/heads/main'
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-south-1' }}
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Resolve ECR registry
+        id: registry
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+        run: |
+          account_id="$(aws sts get-caller-identity --query Account --output text)"
+          echo "uri=$account_id.dkr.ecr.$AWS_REGION.amazonaws.com" >> "$GITHUB_OUTPUT"
+
+      - name: Update kubeconfig
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+          EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'neokart-eks' }}
+        run: aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER_NAME"
+
+      - name: Deploy Helm release
+        env:
+          ECR_REGISTRY: ${{ steps.registry.outputs.uri }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          helm upgrade --install neokart infra/helm/neokart \
+            --namespace neokart \
+            --create-namespace \
+            --set-string image.registry="$ECR_REGISTRY" \
+            --set-string image.tag="$IMAGE_TAG" \
+            --atomic \
+            --timeout 5m
