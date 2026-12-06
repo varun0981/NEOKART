@@ -1,24 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, BadgeCheck, Check, ChevronDown, ChevronRight,
-  CircleHelp, Clock3, CreditCard, Headphones, Heart, MapPin, Menu, Minus, PackageCheck, Plus,
-  Search, ShieldCheck, ShoppingBag, ShoppingCart, SlidersHorizontal, Sparkles, Star, Truck, UserRound, X, Zap
+  CircleHelp, Clock3, CreditCard, Headphones, Heart, ImagePlus, MapPin, Menu, Minus, PackageCheck, Plus,
+  Search, ShieldCheck, ShoppingBag, ShoppingCart, SlidersHorizontal, Sparkles, Star, Truck, Upload, UserRound, X, Zap
 } from "lucide-react";
 import { demoProducts } from "./catalog.js";
 
 const rawApiUrl = (import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? "http://localhost:8000" : "")).trim().replace(/\/+$/, "");
 const API_URL = rawApiUrl === "/api" ? "" : rawApiUrl;
 const CATEGORIES = ["All Deals", "Electronics", "Cyber Gear", "Home Studio", "Wearables", "Audio", "Best Sellers"];
+const PRODUCT_CATEGORIES = ["Electronics", "Cyber Gear", "Home Studio", "Wearables", "Audio", "Travel & Lifestyle"];
 const formatINR = (amount) => new Intl.NumberFormat("en-IN", {
   style: "currency", currency: "INR", maximumFractionDigits: 0
 }).format(Number(amount) || 0);
 
+function getProductImage(product) {
+  return product?.imageUrl || product?.image || "";
+}
+
 async function request(path, options = {}) {
   const token = localStorage.getItem("neo-token");
+  const isFormData = options.body instanceof FormData;
   const response = await fetch(`${API_URL}${path}`, {
     ...options,
     headers: {
-      "Content-Type": "application/json",
+      ...(isFormData ? {} : { "Content-Type": "application/json" }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...options.headers
     }
@@ -69,7 +75,7 @@ function ProductCard({ product, onOpen, onAdd }) {
   return (
     <article className="product-card">
       <button className="product-image-wrap" onClick={() => onOpen(product)} aria-label={`View ${product.name}`}>
-        <img src={product.image} alt={product.name} loading="lazy" />
+        <img src={getProductImage(product)} alt={product.name} loading="lazy" />
         {discount > 0 && <span className="discount-tag">{discount}% OFF</span>}
         <span className="image-arrow"><ArrowUpRight size={17} /></span>
       </button>
@@ -115,6 +121,10 @@ function App() {
   const [toast, setToast] = useState("");
   const [busy, setBusy] = useState(false);
   const [checkoutError, setCheckoutError] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [createImageUrl, setCreateImageUrl] = useState("");
+  const [createError, setCreateError] = useState("");
   const searchRef = useRef(null);
   const cartTotal = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -253,9 +263,70 @@ function App() {
     setCartOpen(true);
   }
 
+  async function handleImageUpload(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setCreateError("Please select an image file (JPEG, PNG, WebP, AVIF, or GIF).");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setCreateError("Image must be 5MB or smaller.");
+      return;
+    }
+    setUploadingImage(true);
+    setCreateError("");
+    try {
+      const formData = new FormData();
+      formData.append("image", file);
+      const result = await request("/api/products/upload", { method: "POST", body: formData });
+      setCreateImageUrl(result.imageUrl);
+      setToast("Image uploaded to CDN");
+    } catch (error) {
+      setCreateError(error.message);
+    } finally {
+      setUploadingImage(false);
+    }
+  }
+
+  async function handleCreateProduct(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const imageUrl = String(createImageUrl || form.get("imageUrl") || "").trim();
+    if (!imageUrl) {
+      setCreateError("Upload a product image first or enter a valid HTTPS image URL.");
+      return;
+    }
+    setBusy(true);
+    setCreateError("");
+    try {
+      const result = await request("/api/products", {
+        method: "POST",
+        body: JSON.stringify({
+          name: String(form.get("name") || "").trim(),
+          category: String(form.get("category") || "Electronics"),
+          price: Number(form.get("price")),
+          mrp: Number(form.get("mrp")),
+          stock: Number(form.get("stock")),
+          tag: String(form.get("tag") || "New arrival").trim(),
+          description: String(form.get("description") || "").trim(),
+          imageUrl
+        })
+      });
+      setProducts((current) => [result.product, ...current]);
+      setCreateOpen(false);
+      setCreateImageUrl("");
+      setToast(`${result.product.name} added to catalog`);
+    } catch (error) {
+      setCreateError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="app-shell">
-      <div className="announcement"><span className="announcement-live" /> THE NEON SALE IS LIVE <span className="announcement-divider">/</span> UP TO 60% OFF TECH & GEAR <ArrowRight size={13} /></div>
+      <div className="announcement"><span className="announcement-live" /> THE EDITORIAL SALE IS LIVE <span className="announcement-divider">/</span> UP TO 60% OFF TECH & GEAR <ArrowRight size={13} /></div>
       <header className="site-header">
         <div className="header-main">
           <button className="mobile-menu icon-btn" aria-label="Open categories" onClick={() => document.querySelector(".category-strip")?.scrollIntoView({ behavior: "smooth" })}><Menu /></button>
@@ -315,14 +386,14 @@ function App() {
                 <div className="hero-content">
                   <div className="hero-kicker"><span /> INDIA’S MARKETPLACE FOR WHAT’S NEXT</div>
                   <h1>THE FUTURE<br />LOOKS <span>BRIGHTER.</span></h1>
-                  <p>Upgrade your everyday with gear that hits different. The NEON SALE is on.</p>
+                  <p>Upgrade your everyday with gear that hits different. The Editorial Sale is on.</p>
                   <button className="primary-btn hero-cta" onClick={() => document.getElementById("deals")?.scrollIntoView({ behavior: "smooth" })}>Explore the sale <ArrowRight size={17} /></button>
                   <div className="hero-proof"><span><ShieldCheck size={15} /> Secure checkout</span><i /><span><Truck size={15} /> Fast delivery, pan-India</span></div>
                 </div>
                 <div className="hero-art">
                   <div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" />
                   <img src="https://images.unsplash.com/photo-1498049794561-7780e7231661?auto=format&fit=crop&w=1200&q=90" alt="A curated collection of modern tech" />
-                  <div className="hero-float-card"><span>NEON SALE / 01</span><strong>Up to <em>60%</em><br />off tech & gear</strong><small>ENDS SOON <ArrowDownRight size={12} /></small></div>
+                  <div className="hero-float-card"><span>CURATED EDIT / 01</span><strong>Up to <em>60%</em><br />off tech & gear</strong><small>ENDS SOON <ArrowDownRight size={12} /></small></div>
                   <div className="hero-side-label">N° 01 &nbsp; / &nbsp; THE UPGRADE EDIT</div>
                 </div>
                 <div className="hero-index"><b>01</b><span>/</span><span>03</span><div /></div>
@@ -359,7 +430,7 @@ function App() {
           <section className="catalog-section page-width" id="catalog">
             <div className="section-heading catalog-heading">
               <div><span className="eyebrow">{query ? "SEARCH RESULTS" : priceCap ? "THE STARTER KIT / UNDER ₹4,999" : category === "All Deals" ? "THE NEOKART EDIT" : `EXPLORE / ${category.toUpperCase()}`}</span><h2>{query ? <>Results for <span>“{query}”</span></> : priceCap ? <>Tech under <span>₹4,999.</span></> : category === "All Deals" ? <>Find your <span>next favourite.</span></> : <>{category}<span>.</span></>}</h2><p>{catalogOnline ? "The latest picks, ready when you are." : catalogError || "Loading the latest gear…"}</p></div>
-              <div className="catalog-controls"><span className="results-count">{visibleProducts.length} PRODUCTS</span><button className="sort-select" onClick={() => setCategory("Best Sellers")}><SlidersHorizontal size={14} /> Curated picks <ChevronDown size={13} /></button></div>
+              <div className="catalog-controls"><span className="results-count">{visibleProducts.length} PRODUCTS</span><button className="sort-select" onClick={() => setCategory("Best Sellers")}><SlidersHorizontal size={14} /> Curated picks <ChevronDown size={13} /></button><button className="sort-select add-product-trigger" onClick={() => { setCreateImageUrl(""); setCreateError(""); setCreateOpen(true); }}><Plus size={14} /> Add product</button></div>
             </div>
             {visibleProducts.length > 0 ? <div className="product-grid">
               {visibleProducts.map((product) => <ProductCard key={product.id} product={product} onOpen={setSelectedProduct} onAdd={addToCart} />)}
@@ -380,13 +451,13 @@ function App() {
       )}
 
       <footer className="site-footer">
-        <div className="footer-main page-width"><div><span className="footer-brand">NEOKART<span>.</span></span><p>A little more neon.<br />A lot more you.</p></div><div className="footer-links"><span>THE MARKETPLACE</span><button onClick={() => selectCategory("Electronics")}>Electronics</button><button onClick={() => selectCategory("Cyber Gear")}>Cyber gear</button><button onClick={() => selectCategory("Home Studio")}>Home studio</button></div><div className="footer-links"><span>HERE FOR YOU</span><button onClick={openOrders}>Track an order</button><button onClick={() => setLocationOpen(true)}>Delivery locations</button><button onClick={() => setToast("Our support team is here to help.")}>Get support</button></div><div className="footer-legal"><span>MADE FOR INDIA, WITH INTENT.</span><p>© 2025 NEOKART MARKETPLACE<br />All prices inclusive of applicable taxes.</p></div></div>
-        <div className="footer-bottom page-width"><span>NEON BLACK. WHITE-HOT DEALS.</span><span>INDIA &nbsp;·&nbsp; ₹ INR</span></div>
+        <div className="footer-main page-width"><div><span className="footer-brand">NEOKART<span>.</span></span><p>Deep pine. Dusty rose.<br />Curated for how you work.</p></div><div className="footer-links"><span>THE MARKETPLACE</span><button onClick={() => selectCategory("Electronics")}>Electronics</button><button onClick={() => selectCategory("Cyber Gear")}>Cyber gear</button><button onClick={() => selectCategory("Home Studio")}>Home studio</button></div><div className="footer-links"><span>HERE FOR YOU</span><button onClick={openOrders}>Track an order</button><button onClick={() => setLocationOpen(true)}>Delivery locations</button><button onClick={() => setToast("Our support team is here to help.")}>Get support</button></div><div className="footer-legal"><span>MADE FOR INDIA, WITH INTENT.</span><p>© 2025 NEOKART MARKETPLACE<br />All prices inclusive of applicable taxes.</p></div></div>
+        <div className="footer-bottom page-width"><span>DEEP PINE. EDITORIAL DEALS.</span><span>INDIA &nbsp;·&nbsp; ₹ INR</span></div>
       </footer>
 
       {selectedProduct && <Modal title="Product detail" onClose={() => setSelectedProduct(null)} wide>
         <div className="detail-layout">
-          <div className="detail-image"><img src={selectedProduct.image} alt={selectedProduct.name} /><span className="detail-image-label">NEOKART / VERIFIED PICK</span></div>
+          <div className="detail-image"><img src={getProductImage(selectedProduct)} alt={selectedProduct.name} /><span className="detail-image-label">NEOKART / VERIFIED PICK</span></div>
           <div className="detail-copy"><span className="eyebrow">{selectedProduct.category.toUpperCase()} / {selectedProduct.tag.toUpperCase()}</span><h3>{selectedProduct.name}</h3><Rating rating={selectedProduct.rating} reviews={selectedProduct.reviews} /><p className="detail-description">{selectedProduct.description}</p>
             <div className="detail-price">{formatINR(selectedProduct.price)} <del>{formatINR(selectedProduct.mrp)}</del><span>{Math.round((1 - selectedProduct.price / selectedProduct.mrp) * 100)}% OFF</span></div>
             <div className="detail-stock"><span className="live-dot" /> {selectedProduct.stock > 0 ? `${selectedProduct.stock} in stock` : "Currently unavailable"} <span className="detail-stock-note">/ Sold by NEOKART</span></div>
@@ -419,7 +490,7 @@ function App() {
           <div className="drawer-heading"><div><span className="eyebrow">YOUR NEXT UPGRADE</span><h2>Your cart <span>({cartCount})</span></h2></div><button className="icon-btn" onClick={() => setCartOpen(false)} aria-label="Close cart"><X size={20} /></button></div>
           {cart.length ? <>
             <div className="free-delivery-progress"><div className="free-delivery-copy"><span>{cartTotal >= 499 ? "You’ve unlocked free delivery." : `Add ${formatINR(499 - cartTotal)} for free delivery.`}</span><b>{cartTotal >= 499 ? "UNLOCKED" : `${formatINR(Math.min(cartTotal, 499))} / ₹499`}</b></div><div className="progress-track"><span style={{ width: `${Math.min(cartTotal / 499 * 100, 100)}%` }} /></div></div>
-            <div className="cart-items">{cart.map(({ product, quantity }) => <div className="cart-item" key={product.id}><button className="cart-item-image" onClick={() => { setCartOpen(false); setSelectedProduct(product); }}><img src={product.image} alt="" /></button><div className="cart-item-copy"><span>{product.category}</span><button onClick={() => { setCartOpen(false); setSelectedProduct(product); }}>{product.name}</button><div className="quantity-control"><button onClick={() => updateQuantity(product.id, -1)} aria-label="Decrease quantity"><Minus size={13} /></button><span>{quantity}</span><button onClick={() => updateQuantity(product.id, 1)} aria-label="Increase quantity"><Plus size={13} /></button></div></div><strong>{formatINR(product.price * quantity)}</strong></div>)}</div>
+            <div className="cart-items">{cart.map(({ product, quantity }) => <div className="cart-item" key={product.id}><button className="cart-item-image" onClick={() => { setCartOpen(false); setSelectedProduct(product); }}><img src={getProductImage(product)} alt="" /></button><div className="cart-item-copy"><span>{product.category}</span><button onClick={() => { setCartOpen(false); setSelectedProduct(product); }}>{product.name}</button><div className="quantity-control"><button onClick={() => updateQuantity(product.id, -1)} aria-label="Decrease quantity"><Minus size={13} /></button><span>{quantity}</span><button onClick={() => updateQuantity(product.id, 1)} aria-label="Increase quantity"><Plus size={13} /></button></div></div><strong>{formatINR(product.price * quantity)}</strong></div>)}</div>
             <div className="cart-summary"><div><span>Subtotal</span><b>{formatINR(cartTotal)}</b></div><div><span>Delivery</span><b>{cartTotal >= 499 ? "FREE" : formatINR(49)}</b></div><div className="cart-total"><span>Estimated total</span><b>{formatINR(cartTotal + (cartTotal >= 499 ? 0 : 49))}</b></div><small>Taxes included · Final total shown at checkout</small><button className="primary-btn checkout-cta" onClick={() => { setCartOpen(false); setCheckoutOpen(true); }}>Continue to checkout <ArrowRight size={16} /></button><p><ShieldCheck size={13} /> Secure checkout · UPI, Card & Cash on Delivery</p></div>
           </> : <div className="cart-empty"><ShoppingBag size={34} /><h3>Room for something good.</h3><p>Your cart is waiting for its first upgrade.</p><button className="primary-btn" onClick={() => { setCartOpen(false); document.getElementById("catalog")?.scrollIntoView({ behavior: "smooth" }); }}>Explore the gear <ArrowRight size={15} /></button></div>}
         </aside>
@@ -442,8 +513,33 @@ function App() {
           <button className="primary-btn place-order" disabled={busy || cart.length === 0}>{busy ? "Placing your order…" : <>Place your order <ArrowRight size={16} /></>}</button>
           <p className="checkout-legal"><ShieldCheck size={14} /> Your details are encrypted and secure.</p>
         </form>
-          <aside className="checkout-summary"><span className="eyebrow">ORDER SUMMARY / {cartCount} ITEMS</span><div className="checkout-items">{cart.map(({ product, quantity }) => <div key={product.id}><img src={product.image} alt="" /><span>{product.name}<small>Qty {quantity}</small></span><b>{formatINR(product.price * quantity)}</b></div>)}</div><div className="summary-rule" /><div className="summary-line"><span>Subtotal</span><b>{formatINR(cartTotal)}</b></div><div className="summary-line"><span>Delivery</span><b>{cartTotal >= 499 ? "FREE" : formatINR(49)}</b></div><div className="summary-line summary-grand"><span>Total payable</span><b>{formatINR(cartTotal + (cartTotal >= 499 ? 0 : 49))}</b></div><p><Truck size={14} /> Delivering to {pincode}</p></aside>
+          <aside className="checkout-summary"><span className="eyebrow">ORDER SUMMARY / {cartCount} ITEMS</span><div className="checkout-items">{cart.map(({ product, quantity }) => <div key={product.id}><img src={getProductImage(product)} alt="" /><span>{product.name}<small>Qty {quantity}</small></span><b>{formatINR(product.price * quantity)}</b></div>)}</div><div className="summary-rule" /><div className="summary-line"><span>Subtotal</span><b>{formatINR(cartTotal)}</b></div><div className="summary-line"><span>Delivery</span><b>{cartTotal >= 499 ? "FREE" : formatINR(49)}</b></div><div className="summary-line summary-grand"><span>Total payable</span><b>{formatINR(cartTotal + (cartTotal >= 499 ? 0 : 49))}</b></div><p><Truck size={14} /> Delivering to {pincode}</p></aside>
         </div>
+      </Modal>}
+
+      {createOpen && <Modal title="Add product to catalog" onClose={() => setCreateOpen(false)} wide>
+        <p className="modal-intro">Upload a product image to S3 & CloudFront CDN and publish directly to the live catalog.</p>
+        <form className="stack-form" onSubmit={handleCreateProduct}>
+          <div className="form-grid">
+            <label className="form-span">PRODUCT NAME<input name="name" required minLength="2" maxLength="140" placeholder="e.g. Sony WH-1000XM5 Wireless Headphones" /></label>
+            <label>CATEGORY<select name="category" defaultValue="Electronics">{PRODUCT_CATEGORIES.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
+            <label>BADGE TAG<input name="tag" maxLength="40" defaultValue="New arrival" placeholder="New arrival" /></label>
+            <label>SELLING PRICE (₹)<input name="price" type="number" min="0" required placeholder="19999" /></label>
+            <label>MRP (₹)<input name="mrp" type="number" min="0" required placeholder="24999" /></label>
+            <label>STOCK UNITS<input name="stock" type="number" min="0" required defaultValue="15" /></label>
+            <label>PRODUCT IMAGE (S3 + CLOUDFRONT)
+              <div className="upload-box">
+                <input type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" onChange={handleImageUpload} disabled={uploadingImage} />
+                <span>{uploadingImage ? <><Upload size={14} /> Uploading to S3…</> : createImageUrl ? <><Check size={14} /> Uploaded to CloudFront CDN</> : <><ImagePlus size={14} /> Choose product image</>}</span>
+              </div>
+            </label>
+            <label className="form-span">IMAGE URL (AUTO-FILLED AFTER UPLOAD)<input name="imageUrl" value={createImageUrl} onChange={(event) => setCreateImageUrl(event.target.value)} placeholder="https://...cloudfront.net/products/..." required /></label>
+            <label className="form-span">DESCRIPTION<textarea name="description" rows="3" required maxLength="400" placeholder="Key highlights, specs, and who this gear is built for." /></label>
+          </div>
+          {createImageUrl && <div className="upload-preview"><img src={createImageUrl} alt="Uploaded product preview" /><span>{createImageUrl}</span></div>}
+          {createError && <p className="checkout-error" role="alert">{createError}</p>}
+          <button className="primary-btn form-submit" disabled={busy || uploadingImage}>{busy ? "Publishing product…" : <>Publish product <ArrowRight size={15} /></>}</button>
+        </form>
       </Modal>}
 
       {toast && <div className="toast-message"><span><Check size={15} /></span>{toast}</div>}
@@ -460,7 +556,7 @@ function OrderCard({ order }) {
     <article className="order-card">
       <div className="order-card-head"><div><span className="eyebrow">ORDER / {String(order.id).slice(0, 8).toUpperCase()}</span><h3>{statusLabel}</h3><p><Clock3 size={13} /> Placed {new Date(order.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</p></div><div className="order-total"><span>ORDER TOTAL</span><b>{formatINR(order.total)}</b><small>{order.paymentMethod}</small></div></div>
       <div className="order-timeline">{steps.map((step, index) => <div key={step} className={`timeline-step ${index <= activeIndex ? "step-done" : ""} ${index === activeIndex ? "step-current" : ""}`}><span className="timeline-dot">{index < activeIndex ? <Check size={12} /> : index === 0 ? <ShoppingBag size={11} /> : index === 4 ? <PackageCheck size={11} /> : <span />}</span><small>{step}</small></div>)}</div>
-      <div className="order-card-items">{order.items?.map((item) => <div key={item.productId}><img src={item.image} alt="" /><span>{item.name}<small>Qty {item.quantity}</small></span><b>{formatINR(item.unitPrice * item.quantity)}</b></div>)}</div>
+      <div className="order-card-items">{order.items?.map((item) => <div key={item.productId}><img src={getProductImage(item)} alt="" /><span>{item.name}<small>Qty {item.quantity}</small></span><b>{formatINR(item.unitPrice * item.quantity)}</b></div>)}</div>
       <div className="order-card-foot"><span><MapPin size={14} /> {order.address?.city}, {order.address?.state} {order.address?.pincode}</span><span><span className="live-dot" /> {order.notificationStatus === "sent" ? "Confirmation sent" : "Order confirmation queued"}</span></div>
     </article>
   );
