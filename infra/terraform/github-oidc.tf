@@ -13,6 +13,14 @@ data "aws_iam_openid_connect_provider" "github" {
 
 locals {
   github_oidc_provider_arn = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn
+  github_owner             = split("/", var.github_repository)[0]
+  github_repo              = split("/", var.github_repository)[1]
+  github_sub_patterns = distinct([
+    "repo:${var.github_repository}:*",
+    "repo:${lower(var.github_repository)}:*",
+    "repo:${local.github_owner}@*/${local.github_repo}@*:*",
+    "repo:${lower(local.github_owner)}@*/${lower(local.github_repo)}@*:*",
+  ])
 }
 
 data "aws_iam_policy_document" "github_actions_trust" {
@@ -34,10 +42,7 @@ data "aws_iam_policy_document" "github_actions_trust" {
     condition {
       test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
-      values = distinct([
-        "repo:${var.github_repository}:*",
-        "repo:${lower(var.github_repository)}:*",
-      ])
+      values   = local.github_sub_patterns
     }
   }
 }
