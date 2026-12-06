@@ -181,12 +181,15 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     echo ""
     echo "| Pod | Ready | Status | Restarts | Age | Pod IP | Node |"
     echo "| --- | --- | --- | --- | --- | --- | --- |"
-    kubectl get pods -n neokart -o json | python3 - <<'PY'
+    PODS_JSON_FILE="$(mktemp)"
+    kubectl get pods -n neokart -o json > "$PODS_JSON_FILE"
+    python3 - "$PODS_JSON_FILE" <<'PY'
 import json
 import sys
 from datetime import datetime, timezone
 
-data = json.load(sys.stdin)
+with open(sys.argv[1], encoding="utf-8") as fh:
+    data = json.load(fh)
 now = datetime.now(timezone.utc)
 
 def fmt_age(ts):
@@ -213,5 +216,6 @@ for pod in data.get("items", []):
     node = pod.get("spec", {}).get("nodeName", "-")
     print(f"| `{name}` | `{ready}` | `{phase}` | `{restarts}` | `{age}` | `{pod_ip}` | `{node}` |")
 PY
+    rm -f "$PODS_JSON_FILE"
   } >> "$GITHUB_STEP_SUMMARY"
 fi
