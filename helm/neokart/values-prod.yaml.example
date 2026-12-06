@@ -5,14 +5,14 @@ config:
   awsRegion: "ap-south-1"
   catalogServiceUrl: "http://catalog-service:3002"
   corsOrigin: "https://neokartapp.in,https://www.neokartapp.in"
-  mediaCdnUrl: "https://d105sszdd7o9ew.cloudfront.net"
-  mediaS3Bucket: "neokart-media-prod-211125412817"
+  mediaCdnUrl: "https://CHANGE_ME_CLOUDFRONT_DOMAIN.cloudfront.net"
+  mediaS3Bucket: "CHANGE_ME_PROD_MEDIA_S3_BUCKET"
   nodeEnv: "production"
   orderServiceUrl: "http://order-service:3003"
 
 image:
   pullPolicy: "Always"
-  registry: "211125412817.dkr.ecr.ap-south-1.amazonaws.com"
+  registry: "123456789012.dkr.ecr.ap-south-1.amazonaws.com"
   tag: "1.0.0"
 
 ingress:
@@ -33,15 +33,15 @@ ingress:
   provider: "alb"
 
 secrets:
-  authDatabaseUrl: "postgres://neokart_admin:CHANGE_ME_STRONG_RDS_PASSWORD@neokart-prod-postgres.cdeq4uikmgpa.ap-south-1.rds.amazonaws.com:5432/auth_db?uselibpqcompat=true&sslmode=require"
-  catalogDatabaseUrl: "postgres://neokart_admin:CHANGE_ME_STRONG_RDS_PASSWORD@neokart-prod-postgres.cdeq4uikmgpa.ap-south-1.rds.amazonaws.com:5432/catalog_db?uselibpqcompat=true&sslmode=require"
+  authDatabaseUrl: "postgres://neokart_admin:CHANGE_ME_STRONG_RDS_PASSWORD@CHANGE_ME_RDS_ENDPOINT:5432/auth_db?uselibpqcompat=true&sslmode=require"
+  catalogDatabaseUrl: "postgres://neokart_admin:CHANGE_ME_STRONG_RDS_PASSWORD@CHANGE_ME_RDS_ENDPOINT:5432/catalog_db?uselibpqcompat=true&sslmode=require"
   create: true
   existingSecret: ""
   jwtSecret: "CHANGE_ME_JWT_SECRET"
   name: "neokart-secrets"
-  orderDatabaseUrl: "postgres://neokart_admin:CHANGE_ME_STRONG_RDS_PASSWORD@neokart-prod-postgres.cdeq4uikmgpa.ap-south-1.rds.amazonaws.com:5432/order_db?uselibpqcompat=true&sslmode=require"
-  rabbitmqUrl: "amqps://neokart_mq:CHANGE_ME_STRONG_MQ_PASSWORD@b-fdd359f9-7767-4609-89f6-59d8958aeb91.mq.ap-south-1.on.aws:5671"
-  redisUrl: "redis://neokart-prod-redis.v1gkkt.0001.aps1.cache.amazonaws.com:6379"
+  orderDatabaseUrl: "postgres://neokart_admin:CHANGE_ME_STRONG_RDS_PASSWORD@CHANGE_ME_RDS_ENDPOINT:5432/order_db?uselibpqcompat=true&sslmode=require"
+  rabbitmqUrl: "amqps://neokart_mq:CHANGE_ME_STRONG_MQ_PASSWORD@CHANGE_ME_RABBITMQ_ENDPOINT:5671"
+  redisUrl: "redis://CHANGE_ME_REDIS_ENDPOINT:6379"
 
 defaultResources:
   requests:

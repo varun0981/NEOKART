@@ -11,7 +11,7 @@ mq_password = "CHANGE_ME_STRONG_MQ_PASSWORD"
 
 # Optional overrides
 domain_name                 = "neokartapp.in"
-acm_certificate_arn         = "arn:aws:acm:ap-south-1:211125412817:certificate/e00fc32e-9cee-44e8-b034-99cfb8959ea4"
+acm_certificate_arn         = "arn:aws:acm:ap-south-1:123456789012:certificate/CHANGE_ME_ACM_CERTIFICATE_ID"
 github_repository           = "varun0981/NEOKART"
 create_github_oidc_provider = true
 create_ecr_repositories     = true
