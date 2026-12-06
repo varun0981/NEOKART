@@ -141,11 +141,13 @@ ALB_HOSTNAME="$(kubectl get ingress neokart -n neokart -o jsonpath='{.status.loa
 HELM_REVISION="$(helm status neokart -n neokart -o json | python3 -c 'import sys, json; print(json.load(sys.stdin).get("version", "unknown"))')"
 
 LIVE_URL="https://${APP_HOST}"
+HTTP_CODE="N/A"
 HEALTH_STATUS="Pending"
 if HTTP_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "${LIVE_URL}/health" 2>/dev/null)"; then
   HEALTH_STATUS="HTTP ${HTTP_CODE} via ${LIVE_URL}/health"
 elif [[ -n "$ALB_HOSTNAME" ]]; then
   if ALB_CODE="$(curl -sSk -o /dev/null -w '%{http_code}' --max-time 15 -H "Host: ${APP_HOST}" "https://${ALB_HOSTNAME}/health" 2>/dev/null)"; then
+    HTTP_CODE="${ALB_CODE} (ALB)"
     HEALTH_STATUS="HTTP ${ALB_CODE} via ALB (${ALB_HOSTNAME}; DNS ${APP_HOST} not yet resolving)"
   else
     HEALTH_STATUS="DNS ${APP_HOST} not yet resolving; ALB ${ALB_HOSTNAME} provisioned"
@@ -157,15 +159,15 @@ kubectl get pods,ingress -n neokart
 
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {
-    echo "## NEOKART Deployment Summary (\`${ENV_NAME}\`)"
+    echo "## NEOKART Kubernetes Deployment Summary (\`${ENV_NAME}\`)"
     echo ""
     echo "| Field | Value |"
     echo "| --- | --- |"
     echo "| **Target EKS Cluster** | \`${CLUSTER_NAME}\` (\`${AWS_REGION}\`) |"
     echo "| **Helm Release / Revision** | \`neokart\` (namespace \`neokart\`, revision \`${HELM_REVISION}\`) |"
     echo "| **Live HTTPS Endpoint** | ${LIVE_URL} |"
+    echo "| **Live HTTPS Status Code** | \`${HTTP_CODE}\` (${HEALTH_STATUS}) |"
     echo "| **Ingress ALB Hostname** | \`${ALB_HOSTNAME:-pending}\` |"
-    echo "| **Endpoint Check** | ${HEALTH_STATUS} |"
     echo ""
     echo "### Microservice Image Tags"
     echo ""
@@ -175,10 +177,41 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
       echo "| \`${svc}\` | \`${ECR_REGISTRY}/neokart-${svc}:${IMAGE_TAG}\` |"
     done
     echo ""
-    echo "### Pod Readiness Status"
+    echo "### Pod Status (\`kubectl get pods -n neokart -o wide\`)"
     echo ""
-    echo '```text'
-    kubectl get pods -n neokart -o wide
-    echo '```'
+    echo "| Pod | Ready | Status | Restarts | Age | Pod IP | Node |"
+    echo "| --- | --- | --- | --- | --- | --- | --- |"
+    kubectl get pods -n neokart -o json | python3 - <<'PY'
+import json
+import sys
+from datetime import datetime, timezone
+
+data = json.load(sys.stdin)
+now = datetime.now(timezone.utc)
+
+def fmt_age(ts):
+    if not ts:
+        return "-"
+    dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    secs = max(0, int((now - dt).total_seconds()))
+    if secs < 60:
+        return f"{secs}s"
+    if secs < 3600:
+        return f"{secs // 60}m"
+    if secs < 86400:
+        return f"{secs // 3600}h"
+    return f"{secs // 86400}d"
+
+for pod in data.get("items", []):
+    name = pod["metadata"]["name"]
+    statuses = pod.get("status", {}).get("containerStatuses", [])
+    ready = f"{sum(1 for c in statuses if c.get('ready'))}/{len(statuses)}"
+    restarts = sum(c.get("restartCount", 0) for c in statuses)
+    phase = pod.get("status", {}).get("phase", "Unknown")
+    age = fmt_age(pod["metadata"].get("creationTimestamp"))
+    pod_ip = pod.get("status", {}).get("podIP", "-")
+    node = pod.get("spec", {}).get("nodeName", "-")
+    print(f"| `{name}` | `{ready}` | `{phase}` | `{restarts}` | `{age}` | `{pod_ip}` | `{node}` |")
+PY
   } >> "$GITHUB_STEP_SUMMARY"
 fi

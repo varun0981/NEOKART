@@ -17,8 +17,8 @@ locals {
     } : {}
   )
 
-  ingress_hosts  = startswith(var.domain_name, "www.") ? [var.domain_name] : [var.domain_name, "www.${var.domain_name}"]
-  cors_protocol  = var.acm_certificate_arn != "" ? "https" : "http"
+  ingress_hosts = startswith(var.domain_name, "www.") ? [var.domain_name] : [var.domain_name, "www.${var.domain_name}"]
+  cors_protocol = var.acm_certificate_arn != "" ? "https" : "http"
 
   helm_prod_values = {
     image = {

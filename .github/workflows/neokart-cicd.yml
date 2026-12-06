@@ -1,4 +1,4 @@
-name: NEOKART Build & Deploy Pipeline (Docker • Kubernetes • Helm)
+name: NEOKART CI/CD Pipeline (Terraform • Docker • Helm • Kubernetes)
 
 on:
   push:
@@ -25,8 +25,47 @@ env:
   AWS_REGION: ap-south-1
 
 jobs:
+  validate-terraform:
+    name: 1. Validate Terraform Infrastructure (AWS EKS, RDS, Redis, MQ)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive
+
+      - name: Initialize Terraform (backend disabled)
+        run: terraform init -backend=false -input=false
+
+      - name: Validate Terraform configuration
+        run: terraform validate
+
+      - name: Publish Terraform workspaces & endpoints summary
+        run: |
+          {
+            echo "## Terraform Infrastructure Validation"
+            echo ""
+            echo "- \`terraform fmt -check -recursive\`: **Passed**"
+            echo "- \`terraform init -backend=false\`: **Passed**"
+            echo "- \`terraform validate\`: **Passed**"
+            echo ""
+            echo "| Workspace | EKS Cluster | Live Endpoint |"
+            echo "| --- | --- | --- |"
+            echo "| \`dev\` | \`neokart-dev-eks\` | https://dev.neokartapp.in |"
+            echo "| \`stage\` | \`neokart-stage-eks\` | https://stage.neokartapp.in |"
+            echo "| \`prod\` | \`neokart-prod-eks\` | https://neokartapp.in |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   validate-docker-and-helm:
-    name: 1. Validate Docker & Kubernetes Helm Charts
+    name: 2. Validate Dockerfiles & Kubernetes Helm Charts
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -36,7 +75,7 @@ jobs:
       - name: Set up Helm
         uses: azure/setup-helm@v5
 
-      - name: Validate Dockerfiles & Compose configuration
+      - name: Validate Docker Compose & all 6 Dockerfiles
         run: |
           docker compose config -q
           dockerfiles=(
@@ -53,7 +92,7 @@ jobs:
             echo "Validated $df"
           done
 
-      - name: Lint Helm chart & render dev/stage/prod templates
+      - name: Lint Helm chart & render manifests (dev, stage, prod)
         run: |
           for env_name in dev stage prod; do
             echo "=== Helm lint & template (${env_name}) ==="
@@ -61,19 +100,21 @@ jobs:
             helm template neokart ./helm/neokart -n neokart -f "./helm/neokart/values-${env_name}.yaml.example" > "/tmp/rendered-${env_name}.yaml"
           done
 
-      - name: Publish validation summary
+      - name: Publish Docker & Helm validation summary
         run: |
           {
-            echo "## Docker & Kubernetes Helm Validation"
+            echo "## Dockerfiles & Kubernetes Helm Validation"
             echo ""
-            echo "- Docker Compose configuration: **Valid**"
+            echo "- \`docker compose config -q\`: **Passed**"
             echo "- Microservice Dockerfiles (6/6): **Valid**"
-            echo "- Helm chart lint & template rendering (\`dev\`, \`stage\`, \`prod\`): **Passed**"
+            echo "- \`helm lint\` & \`helm template\` (\`dev\`, \`stage\`, \`prod\`): **Passed**"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  build-and-push-images:
-    name: 2. Build & Push Docker Image - ${{ matrix.service }}
-    needs: validate-docker-and-helm
+  build-and-push-docker:
+    name: 3. Build & Push Docker Image - ${{ matrix.service }}
+    needs:
+      - validate-terraform
+      - validate-docker-and-helm
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/stage' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -147,7 +188,7 @@ jobs:
             --tag "$ECR_REGISTRY/$ECR_REPOSITORY:$ENV_TAG" \
             "$BUILD_CONTEXT"
 
-      - name: Push immutable SHA & environment tags to ECR
+      - name: Push image tags to Amazon ECR
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           ECR_REPOSITORY: ${{ matrix.repository }}
@@ -158,15 +199,16 @@ jobs:
           docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
           docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$ENV_TAG"
           {
-            echo "### Docker Image Pushed: \`${SERVICE_NAME}\`"
+            echo "### Amazon ECR Image Summary: \`${SERVICE_NAME}\`"
             echo ""
-            echo "- Commit tag: \`${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}\`"
-            echo "- Environment tag: \`${ECR_REGISTRY}/${ECR_REPOSITORY}:${ENV_TAG}\`"
+            echo "| Service | Repository | Commit Tag | Environment Tag |"
+            echo "| --- | --- | --- | --- |"
+            echo "| \`${SERVICE_NAME}\` | \`${ECR_REGISTRY}/${ECR_REPOSITORY}\` | \`${IMAGE_TAG}\` | \`${ENV_TAG}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
   deploy-dev-eks:
-    name: 3a. Deploy to Dev Cluster (dev.neokartapp.in)
-    needs: build-and-push-images
+    name: 4a. Deploy via Helm to Dev Kubernetes Cluster (dev.neokartapp.in)
+    needs: build-and-push-docker
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop'
     environment:
       name: dev
@@ -207,8 +249,8 @@ jobs:
         run: bash ./.github/scripts/deploy-helm.sh
 
   deploy-stage-eks:
-    name: 3b. Deploy to Stage Cluster (stage.neokartapp.in)
-    needs: build-and-push-images
+    name: 4b. Deploy via Helm to Stage Kubernetes Cluster (stage.neokartapp.in)
+    needs: build-and-push-docker
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/stage'
     environment:
       name: stage
@@ -249,8 +291,8 @@ jobs:
         run: bash ./.github/scripts/deploy-helm.sh
 
   deploy-prod-eks:
-    name: 3c. Deploy to Production Cluster (neokartapp.in)
-    needs: build-and-push-images
+    name: 4c. Deploy via Helm to Production Kubernetes Cluster (neokartapp.in)
+    needs: build-and-push-docker
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     environment:
       name: production
