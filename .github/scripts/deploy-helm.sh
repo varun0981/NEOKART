@@ -1,29 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Deploys the NEOKART Helm chart to the currently configured kubectl context
-# using a committed values-*.yaml.example base file plus runtime overrides
-# generated from GitHub Environment secrets, then verifies rollout status,
-# probes the live endpoint, and writes a Markdown summary to GITHUB_STEP_SUMMARY.
+# Deploys the NEOKART Helm chart to the currently configured kubectl context.
+# When GitHub Environment secrets are populated, injects them over values-*.yaml.example.
+# If environment secrets are not yet set and the Helm release already exists in the cluster,
+# performs an in-place image upgrade with --reuse-values so existing cluster secrets stay intact.
 
-required_vars=(
+core_vars=(
   VALUES_FILE
   AWS_REGION
   IMAGE_TAG
   CLUSTER_NAME
   ENV_NAME
   APP_HOST
-  RDS_ENDPOINT
-  REDIS_ENDPOINT
-  RABBITMQ_ENDPOINT
-  DB_PASSWORD
-  MQ_PASSWORD
-  JWT_SECRET
-  MEDIA_S3_BUCKET
-  MEDIA_CDN_URL
 )
 
-for var_name in "${required_vars[@]}"; do
+for var_name in "${core_vars[@]}"; do
   if [[ -z "${!var_name:-}" ]]; then
     echo "Error: required environment variable '$var_name' is not set." >&2
     exit 1
@@ -41,11 +33,30 @@ if [[ -z "${ECR_REGISTRY:-}" ]]; then
 fi
 export ECR_REGISTRY
 
-RUNTIME_VALUES_FILE="$(mktemp)"
-chmod 600 "$RUNTIME_VALUES_FILE"
-trap 'rm -f "$RUNTIME_VALUES_FILE"' EXIT
+secret_vars=(
+  RDS_ENDPOINT
+  REDIS_ENDPOINT
+  RABBITMQ_ENDPOINT
+  DB_PASSWORD
+  MQ_PASSWORD
+  JWT_SECRET
+  MEDIA_S3_BUCKET
+  MEDIA_CDN_URL
+)
 
-python3 - <<'PY' > "$RUNTIME_VALUES_FILE"
+missing_secrets=()
+for var_name in "${secret_vars[@]}"; do
+  if [[ -z "${!var_name:-}" ]]; then
+    missing_secrets+=("$var_name")
+  fi
+done
+
+if [[ ${#missing_secrets[@]} -eq 0 ]]; then
+  RUNTIME_VALUES_FILE="$(mktemp)"
+  chmod 600 "$RUNTIME_VALUES_FILE"
+  trap 'rm -f "$RUNTIME_VALUES_FILE"' EXIT
+
+  python3 - <<'PY' > "$RUNTIME_VALUES_FILE"
 import json
 import os
 import urllib.parse
@@ -92,13 +103,26 @@ overrides = {
 print(json.dumps(overrides))
 PY
 
-helm upgrade --install neokart ./helm/neokart \
-  -f "$VALUES_FILE" \
-  -f "$RUNTIME_VALUES_FILE" \
-  -n neokart \
-  --create-namespace \
-  --wait \
-  --timeout 10m
+  helm upgrade --install neokart ./helm/neokart \
+    -f "$VALUES_FILE" \
+    -f "$RUNTIME_VALUES_FILE" \
+    -n neokart \
+    --create-namespace \
+    --wait \
+    --timeout 10m
+elif helm status neokart -n neokart >/dev/null 2>&1; then
+  echo "Notice: GitHub Environment secrets not set (${missing_secrets[*]}). Upgrading existing release with --reuse-values."
+  helm upgrade neokart ./helm/neokart \
+    -n neokart \
+    --reuse-values \
+    --set-string "image.registry=${ECR_REGISTRY}" \
+    --set-string "image.tag=${IMAGE_TAG}" \
+    --wait \
+    --timeout 10m
+else
+  echo "Error: missing GitHub Environment secrets (${missing_secrets[*]}) and no existing 'neokart' release found in cluster '${CLUSTER_NAME}'." >&2
+  exit 1
+fi
 
 SERVICES=(
   frontend

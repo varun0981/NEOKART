@@ -126,7 +126,7 @@ jobs:
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN || 'arn:aws:iam::211125412817:role/neokart-prod-github-actions-role' }}
+          role-to-assume: ${{ secrets.PROD_AWS_ROLE_ARN || secrets.AWS_ROLE_ARN || 'arn:aws:iam::211125412817:role/neokart-prod-github-actions-role' }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Log in to Amazon ECR
@@ -223,7 +223,7 @@ jobs:
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN || 'arn:aws:iam::211125412817:role/neokart-dev-github-actions-role' }}
+          role-to-assume: ${{ secrets.DEV_AWS_ROLE_ARN || 'arn:aws:iam::211125412817:role/neokart-dev-github-actions-role' }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Set up Helm
@@ -265,7 +265,7 @@ jobs:
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN || 'arn:aws:iam::211125412817:role/neokart-stage-github-actions-role' }}
+          role-to-assume: ${{ secrets.STAGE_AWS_ROLE_ARN || 'arn:aws:iam::211125412817:role/neokart-stage-github-actions-role' }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Set up Helm
@@ -307,7 +307,7 @@ jobs:
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN || 'arn:aws:iam::211125412817:role/neokart-prod-github-actions-role' }}
+          role-to-assume: ${{ secrets.PROD_AWS_ROLE_ARN || secrets.AWS_ROLE_ARN || 'arn:aws:iam::211125412817:role/neokart-prod-github-actions-role' }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Set up Helm
