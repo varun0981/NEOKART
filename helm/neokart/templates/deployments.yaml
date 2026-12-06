@@ -35,7 +35,12 @@ spec:
         checksum/secret: {{ $secretChecksum | quote }}
         {{- end }}
     spec:
+      {{- if and $workload.serviceAccount $workload.serviceAccount.create }}
+      serviceAccountName: {{ $workload.serviceAccount.name | default $name }}
+      automountServiceAccountToken: true
+      {{- else }}
       automountServiceAccountToken: {{ $.Values.serviceAccount.automountServiceAccountToken }}
+      {{- end }}
       containers:
         - name: {{ $name }}
           image: {{ include "neokart.image" (dict "root" $ "workload" $workload) | quote }}
@@ -91,6 +96,21 @@ spec:
                   name: {{ $secretName }}
                   key: AUTH_DATABASE_URL
             {{- else if eq $name "catalog-service" }}
+            - name: AWS_REGION
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ $configName }}
+                  key: AWS_REGION
+            - name: MEDIA_S3_BUCKET
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ $configName }}
+                  key: MEDIA_S3_BUCKET
+            - name: MEDIA_CDN_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ $configName }}
+                  key: MEDIA_CDN_URL
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

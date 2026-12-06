@@ -14,10 +14,13 @@ serviceAccount:
 
 config:
   nodeEnv: "production"
+  awsRegion: "ap-south-1"
   authServiceUrl: "http://auth-service:3001"
   catalogServiceUrl: "http://catalog-service:3002"
   orderServiceUrl: "http://order-service:3003"
   corsOrigin: "http://localhost,http://localhost:8080,http://neokart.local"
+  mediaS3Bucket: ""
+  mediaCdnUrl: ""
 
 secrets:
   # Set create: false and specify existingSecret when managing secrets externally (e.g. AWS Secrets Manager / ESO).
@@ -125,6 +128,10 @@ workloads:
     replicas: 2
     port: 3002
     serviceType: ClusterIP
+    serviceAccount:
+      create: false
+      name: catalog-service
+      annotations: {}
     securityContext:
       runAsNonRoot: true
       runAsUser: 1000

@@ -34,7 +34,10 @@ data "aws_iam_policy_document" "github_actions_trust" {
     condition {
       test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:*"]
+      values = distinct([
+        "repo:${var.github_repository}:*",
+        "repo:${lower(var.github_repository)}:*",
+      ])
     }
   }
 }

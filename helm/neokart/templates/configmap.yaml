@@ -7,7 +7,10 @@ metadata:
     {{- include "neokart.labels" . | nindent 4 }}
 data:
   NODE_ENV: {{ .Values.config.nodeEnv | quote }}
+  AWS_REGION: {{ .Values.config.awsRegion | default "ap-south-1" | quote }}
   AUTH_SERVICE_URL: {{ .Values.config.authServiceUrl | quote }}
   CATALOG_SERVICE_URL: {{ .Values.config.catalogServiceUrl | quote }}
   ORDER_SERVICE_URL: {{ .Values.config.orderServiceUrl | quote }}
   CORS_ORIGIN: {{ .Values.config.corsOrigin | quote }}
+  MEDIA_S3_BUCKET: {{ .Values.config.mediaS3Bucket | default "" | quote }}
+  MEDIA_CDN_URL: {{ .Values.config.mediaCdnUrl | default "" | quote }}

@@ -1,8 +1,11 @@
-name: Deploy to EKS
+name: Build, Scan & Promote to EKS
 
 on:
   push:
-    branches: [main]
+    branches:
+      - develop
+      - stage
+      - main
   workflow_dispatch:
 
 permissions:
@@ -13,10 +16,13 @@ concurrency:
   group: neokart-eks-deploy-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  AWS_REGION: ap-south-1
+
 jobs:
-  build-and-push:
-    name: Build and push ${{ matrix.service }}
-    if: github.ref == 'refs/heads/main'
+  build-scan-push:
+    name: Build, scan & push ${{ matrix.service }}
+    if: github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/stage' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -50,102 +56,173 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
+      - name: Resolve environment image tag
+        id: env-tag
+        run: |
+          case "${GITHUB_REF_NAME}" in
+            develop) echo "tag=dev" >> "$GITHUB_OUTPUT" ;;
+            stage)   echo "tag=stage" >> "$GITHUB_OUTPUT" ;;
+            main)    echo "tag=prod" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "Unsupported branch '${GITHUB_REF_NAME}'." >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION || 'ap-south-1' }}
+          aws-region: ${{ env.AWS_REGION }}
 
       - name: Log in to Amazon ECR
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Build and push image tags
+      - name: Build Docker image
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           ECR_REPOSITORY: ${{ matrix.repository }}
           IMAGE_TAG: ${{ github.sha }}
+          ENV_TAG: ${{ steps.env-tag.outputs.tag }}
           BUILD_CONTEXT: ${{ matrix.context }}
           BUILD_ARGS: ${{ matrix.build_args }}
         run: |
           docker build $BUILD_ARGS \
             --tag "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" \
-            --tag "$ECR_REGISTRY/$ECR_REPOSITORY:latest" \
+            --tag "$ECR_REGISTRY/$ECR_REPOSITORY:$ENV_TAG" \
             "$BUILD_CONTEXT"
-          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
-          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:latest"
 
-  deploy:
-    name: Deploy to EKS
-    if: github.ref == 'refs/heads/main'
-    needs: build-and-push
+      - name: Run Trivy vulnerability scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: "${{ steps.login-ecr.outputs.registry }}/${{ matrix.repository }}:${{ github.sha }}"
+          format: "table"
+          # Set exit-code to "1" to fail builds when fixable CRITICAL/HIGH CVEs are found.
+          exit-code: "0"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL,HIGH"
+
+      - name: Push immutable SHA and environment tags to ECR
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: ${{ matrix.repository }}
+          IMAGE_TAG: ${{ github.sha }}
+          ENV_TAG: ${{ steps.env-tag.outputs.tag }}
+        run: |
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$ENV_TAG"
+
+  deploy-dev:
+    name: Deploy to dev (neokart-dev-eks)
+    if: github.ref == 'refs/heads/develop'
+    needs: build-scan-push
+    environment: dev
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION || 'ap-south-1' }}
+          aws-region: ${{ env.AWS_REGION }}
 
       - name: Set up Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@v5
 
-      - name: Resolve ECR registry
-        id: registry
-        env:
-          AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
-        run: |
-          account_id="$(aws sts get-caller-identity --query Account --output text)"
-          echo "uri=$account_id.dkr.ecr.$AWS_REGION.amazonaws.com" >> "$GITHUB_OUTPUT"
+      - name: Update kubeconfig for neokart-dev-eks
+        run: aws eks update-kubeconfig --region "$AWS_REGION" --name neokart-dev-eks
 
-      - name: Update kubeconfig
+      - name: Deploy NEOKART Helm chart to dev
         env:
-          AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
-          EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'neokart-prod-eks' }}
-        run: aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER_NAME"
-
-      - name: Deploy to EKS
-        env:
-          ECR_REGISTRY: ${{ steps.registry.outputs.uri }}
+          VALUES_FILE: ./helm/neokart/values-dev.yaml.example
           IMAGE_TAG: ${{ github.sha }}
-        run: |
-          if [ -f ./helm/neokart/Chart.yaml ]; then
-            if helm status neokart -n neokart >/dev/null 2>&1; then
-              helm upgrade neokart ./helm/neokart \
-                --namespace neokart \
-                --reuse-values \
-                --set-string image.registry="$ECR_REGISTRY" \
-                --set-string image.tag="$IMAGE_TAG" \
-                --atomic \
-                --timeout 8m
-            else
-              helm upgrade --install neokart ./helm/neokart \
-                --namespace neokart \
-                --create-namespace \
-                --set-string image.registry="$ECR_REGISTRY" \
-                --set-string image.tag="$IMAGE_TAG" \
-                --atomic \
-                --timeout 8m
-            fi
-          elif helm status neokart -n neokart >/dev/null 2>&1; then
-            for svc in frontend api-gateway auth-service catalog-service order-service notification-worker; do
-              kubectl -n neokart set image "deployment/$svc" "$svc=$ECR_REGISTRY/neokart-$svc:$IMAGE_TAG"
-            done
-            for svc in frontend api-gateway auth-service catalog-service order-service notification-worker; do
-              kubectl -n neokart rollout status "deployment/$svc" --timeout=5m
-            done
-          else
-            helm upgrade --install neokart infra/helm/neokart \
-              --namespace neokart \
-              --create-namespace \
-              --set-string image.registry="$ECR_REGISTRY" \
-              --set-string image.tag="$IMAGE_TAG" \
-              --atomic \
-              --timeout 8m
-          fi
+          RDS_ENDPOINT: ${{ secrets.RDS_ENDPOINT }}
+          REDIS_ENDPOINT: ${{ secrets.REDIS_ENDPOINT }}
+          RABBITMQ_ENDPOINT: ${{ secrets.RABBITMQ_ENDPOINT }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          MQ_PASSWORD: ${{ secrets.MQ_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          MEDIA_S3_BUCKET: ${{ secrets.MEDIA_S3_BUCKET }}
+          MEDIA_CDN_URL: ${{ secrets.MEDIA_CDN_URL }}
+        run: bash ./.github/scripts/deploy-helm.sh
+
+  deploy-stage:
+    name: Deploy to stage (neokart-stage-eks)
+    if: github.ref == 'refs/heads/stage'
+    needs: build-scan-push
+    environment: stage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+
+      - name: Update kubeconfig for neokart-stage-eks
+        run: aws eks update-kubeconfig --region "$AWS_REGION" --name neokart-stage-eks
+
+      - name: Deploy NEOKART Helm chart to stage
+        env:
+          VALUES_FILE: ./helm/neokart/values-stage.yaml.example
+          IMAGE_TAG: ${{ github.sha }}
+          RDS_ENDPOINT: ${{ secrets.RDS_ENDPOINT }}
+          REDIS_ENDPOINT: ${{ secrets.REDIS_ENDPOINT }}
+          RABBITMQ_ENDPOINT: ${{ secrets.RABBITMQ_ENDPOINT }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          MQ_PASSWORD: ${{ secrets.MQ_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          MEDIA_S3_BUCKET: ${{ secrets.MEDIA_S3_BUCKET }}
+          MEDIA_CDN_URL: ${{ secrets.MEDIA_CDN_URL }}
+        run: bash ./.github/scripts/deploy-helm.sh
+
+  deploy-prod:
+    name: Deploy to production (neokart-prod-eks)
+    if: github.ref == 'refs/heads/main'
+    needs: build-scan-push
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+
+      - name: Update kubeconfig for neokart-prod-eks
+        run: aws eks update-kubeconfig --region "$AWS_REGION" --name neokart-prod-eks
+
+      - name: Deploy NEOKART Helm chart to production
+        env:
+          VALUES_FILE: ./helm/neokart/values-prod.yaml.example
+          IMAGE_TAG: ${{ github.sha }}
+          RDS_ENDPOINT: ${{ secrets.RDS_ENDPOINT }}
+          REDIS_ENDPOINT: ${{ secrets.REDIS_ENDPOINT }}
+          RABBITMQ_ENDPOINT: ${{ secrets.RABBITMQ_ENDPOINT }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          MQ_PASSWORD: ${{ secrets.MQ_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          MEDIA_S3_BUCKET: ${{ secrets.MEDIA_S3_BUCKET }}
+          MEDIA_CDN_URL: ${{ secrets.MEDIA_CDN_URL }}
+        run: bash ./.github/scripts/deploy-helm.sh
