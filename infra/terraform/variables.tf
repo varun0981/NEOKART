@@ -105,3 +105,9 @@ variable "ecr_repositories" {
     "neokart-notification-worker"
   ]
 }
+
+variable "create_ecr_repositories" {
+  description = "Create the shared Amazon ECR repositories (set false when reusing existing repositories across workspaces)."
+  type        = bool
+  default     = false
+}

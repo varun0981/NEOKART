@@ -1,5 +1,5 @@
 resource "aws_ecr_repository" "services" {
-  for_each = var.ecr_repositories
+  for_each = var.create_ecr_repositories ? var.ecr_repositories : toset([])
 
   name                 = each.value
   image_tag_mutability = "MUTABLE"
@@ -7,6 +7,21 @@ resource "aws_ecr_repository" "services" {
 
   image_scanning_configuration {
     scan_on_push = true
+  }
+}
+
+data "aws_ecr_repository" "services" {
+  for_each = var.create_ecr_repositories ? toset([]) : var.ecr_repositories
+
+  name = each.value
+}
+
+locals {
+  ecr_repositories = {
+    for name in var.ecr_repositories : name => {
+      arn            = var.create_ecr_repositories ? aws_ecr_repository.services[name].arn : data.aws_ecr_repository.services[name].arn
+      repository_url = var.create_ecr_repositories ? aws_ecr_repository.services[name].repository_url : data.aws_ecr_repository.services[name].repository_url
+    }
   }
 }
 

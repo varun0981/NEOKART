@@ -28,10 +28,13 @@ locals {
     }
     config = {
       nodeEnv           = "production"
+      awsRegion         = var.aws_region
       authServiceUrl    = "http://auth-service:3001"
       catalogServiceUrl = "http://catalog-service:3002"
       orderServiceUrl   = "http://order-service:3003"
       corsOrigin        = join(",", [for host in local.ingress_hosts : "${local.cors_protocol}://${host}"])
+      mediaS3Bucket     = aws_s3_bucket.media.bucket
+      mediaCdnUrl       = "https://${aws_cloudfront_distribution.media.domain_name}"
     }
     secrets = {
       create             = true
@@ -64,6 +67,13 @@ locals {
       }
       catalog-service = {
         replicas = 2
+        serviceAccount = {
+          create = true
+          name   = "catalog-service"
+          annotations = {
+            "eks.amazonaws.com/role-arn" = module.catalog_media_pod_identity.iam_role_arn
+          }
+        }
         autoscaling = {
           enabled                        = true
           minReplicas                    = 2
@@ -105,7 +115,7 @@ output "ecr_registry_url" {
 
 output "ecr_repository_urls" {
   description = "Map of NEOKART service names to Amazon ECR repository URLs."
-  value       = { for name, repo in aws_ecr_repository.services : name => repo.repository_url }
+  value       = { for name, repo in local.ecr_repositories : name => repo.repository_url }
 }
 
 output "rds_endpoint" {
@@ -131,4 +141,19 @@ output "secrets_manager_arn" {
 output "github_actions_role_arn" {
   description = "IAM Role ARN for GitHub Actions OIDC authentication."
   value       = aws_iam_role.github_actions.arn
+}
+
+output "media_s3_bucket" {
+  description = "Private Amazon S3 bucket storing NEOKART product media."
+  value       = aws_s3_bucket.media.bucket
+}
+
+output "media_cdn_url" {
+  description = "Amazon CloudFront HTTPS base URL for NEOKART product media."
+  value       = "https://${aws_cloudfront_distribution.media.domain_name}"
+}
+
+output "catalog_media_role_arn" {
+  description = "IAM Role ARN used by catalog-service for S3 media access."
+  value       = module.catalog_media_pod_identity.iam_role_arn
 }

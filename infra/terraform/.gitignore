@@ -1,8 +1,10 @@
 .terraform/
 *.tfstate
 *.tfstate.*
+terraform.tfstate.d/
 *.tfvars
-!*.tfvars.example
+!terraform.tfvars.example
+!envs/*.tfvars.example
 crash.log
 override.tf
 override.tf.json

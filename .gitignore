@@ -15,4 +15,6 @@ yarn-debug.log*
 yarn-error.log*
 lerna-debug.log*
 .DS_Store
+helm/neokart/values-dev.yaml
+helm/neokart/values-stage.yaml
 helm/neokart/values-prod.yaml

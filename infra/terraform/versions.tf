@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.10"
+  required_version = ">= 1.11.0"
 
   required_providers {
     aws = {
@@ -24,14 +24,13 @@ terraform {
     }
   }
 
-  # Uncomment after provisioning the S3 state bucket for remote state with S3 native locking.
-  # backend "s3" {
-  #   bucket       = "neokart-terraform-state"
-  #   key          = "eks/terraform.tfstate"
-  #   region       = "ap-south-1"
-  #   use_lockfile = true
-  #   encrypt      = true
-  # }
+  backend "s3" {
+    bucket       = "neokart-tfstate-211125412817"
+    key          = "neokart/terraform.tfstate"
+    region       = "ap-south-1"
+    encrypt      = true
+    use_lockfile = true
+  }
 }
 
 provider "aws" {

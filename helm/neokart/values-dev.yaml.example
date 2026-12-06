@@ -1,0 +1,75 @@
+# NEOKART Dev Environment Helm Values Example (neokart-dev-eks)
+# Copy to values-dev.yaml and replace placeholder secrets before deploying.
+config:
+  authServiceUrl: "http://auth-service:3001"
+  awsRegion: "ap-south-1"
+  catalogServiceUrl: "http://catalog-service:3002"
+  corsOrigin: "https://dev.neokartapp.in,https://www.dev.neokartapp.in"
+  mediaCdnUrl: "https://d2s9m4wyk10fqo.cloudfront.net"
+  mediaS3Bucket: "neokart-media-dev-211125412817"
+  nodeEnv: "production"
+  orderServiceUrl: "http://order-service:3003"
+
+image:
+  pullPolicy: "Always"
+  registry: "211125412817.dkr.ecr.ap-south-1.amazonaws.com"
+  tag: "1.0.0"
+
+ingress:
+  albAnnotations:
+    alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:ap-south-1:211125412817:certificate/e00fc32e-9cee-44e8-b034-99cfb8959ea4"
+    alb.ingress.kubernetes.io/healthcheck-path: "/health"
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/scheme: "internet-facing"
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/success-codes: "200"
+    alb.ingress.kubernetes.io/target-type: "ip"
+  className: "alb"
+  enabled: true
+  host: "dev.neokartapp.in"
+  hosts:
+    - "dev.neokartapp.in"
+    - "www.dev.neokartapp.in"
+  provider: "alb"
+
+secrets:
+  authDatabaseUrl: "postgres://neokart_admin:CHANGE_ME_STRONG_RDS_PASSWORD@neokart-dev-postgres.cdeq4uikmgpa.ap-south-1.rds.amazonaws.com:5432/auth_db?uselibpqcompat=true&sslmode=require"
+  catalogDatabaseUrl: "postgres://neokart_admin:CHANGE_ME_STRONG_RDS_PASSWORD@neokart-dev-postgres.cdeq4uikmgpa.ap-south-1.rds.amazonaws.com:5432/catalog_db?uselibpqcompat=true&sslmode=require"
+  create: true
+  existingSecret: ""
+  jwtSecret: "CHANGE_ME_JWT_SECRET"
+  name: "neokart-secrets"
+  orderDatabaseUrl: "postgres://neokart_admin:CHANGE_ME_STRONG_RDS_PASSWORD@neokart-dev-postgres.cdeq4uikmgpa.ap-south-1.rds.amazonaws.com:5432/order_db?uselibpqcompat=true&sslmode=require"
+  rabbitmqUrl: "amqps://neokart_mq:CHANGE_ME_STRONG_MQ_PASSWORD@b-d398cdf8-91a4-4018-a5b6-2729cd010b90.mq.ap-south-1.on.aws:5671"
+  redisUrl: "redis://neokart-dev-redis.v1gkkt.0001.aps1.cache.amazonaws.com:6379"
+
+defaultResources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+workloads:
+  api-gateway:
+    replicas: 1
+  auth-service:
+    replicas: 1
+  catalog-service:
+    autoscaling:
+      enabled: false
+    replicas: 1
+    serviceAccount:
+      annotations:
+        eks.amazonaws.com/role-arn: "arn:aws:iam::211125412817:role/neokart-dev-catalog-media-15d90310d27a1bfab9362d1eb2"
+      create: true
+      name: "catalog-service"
+  frontend:
+    replicas: 1
+  notification-worker:
+    replicas: 1
+  order-service:
+    autoscaling:
+      enabled: false
+    replicas: 1

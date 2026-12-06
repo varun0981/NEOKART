@@ -1,0 +1,17 @@
+aws_region          = "ap-south-1"
+project_name        = "neokart"
+eks_cluster_version = "1.35"
+
+# Provide strong passwords (>= 12 characters) in envs/prod.tfvars or TF_VAR_* env vars.
+db_username = "neokart_admin"
+db_password = "CHANGE_ME_STRONG_RDS_PASSWORD"
+
+mq_username = "neokart_mq"
+mq_password = "CHANGE_ME_STRONG_MQ_PASSWORD"
+
+# Optional overrides
+domain_name                 = "neokartapp.in"
+acm_certificate_arn         = "arn:aws:acm:ap-south-1:211125412817:certificate/e00fc32e-9cee-44e8-b034-99cfb8959ea4"
+github_repository           = "varun0981/NEOKART"
+create_github_oidc_provider = true
+create_ecr_repositories     = true

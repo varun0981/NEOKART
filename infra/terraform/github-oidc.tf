@@ -66,7 +66,7 @@ data "aws_iam_policy_document" "github_actions_permissions" {
       "ecr:PutImage",
       "ecr:UploadLayerPart"
     ]
-    resources = [for repo in aws_ecr_repository.services : repo.arn]
+    resources = [for repo in local.ecr_repositories : repo.arn]
   }
 
   statement {
