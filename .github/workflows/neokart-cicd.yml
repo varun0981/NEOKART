@@ -1,0 +1,334 @@
+name: NEOKART DevSecOps CI/CD (Docker • Trivy • Helm • EKS)
+
+on:
+  push:
+    branches:
+      - develop
+      - stage
+      - main
+  pull_request:
+    branches:
+      - develop
+      - stage
+      - main
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: neokart-cicd-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+
+jobs:
+  code-quality-and-helm-lint:
+    name: Code Quality & Helm Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+
+      - name: Validate Dockerfiles & Compose configuration
+        run: |
+          docker compose config -q
+          dockerfiles=(
+            "frontend/Dockerfile"
+            "api-gateway/Dockerfile"
+            "services/auth-service/Dockerfile"
+            "services/catalog-service/Dockerfile"
+            "services/order-service/Dockerfile"
+            "services/notification-worker/Dockerfile"
+          )
+          for df in "${dockerfiles[@]}"; do
+            test -f "$df"
+            grep -qE '^FROM ' "$df"
+            echo "Validated $df"
+          done
+
+      - name: Lint Helm chart & render dev/stage/prod templates
+        run: |
+          for env_name in dev stage prod; do
+            echo "=== Helm lint & template (${env_name}) ==="
+            helm lint ./helm/neokart -f "./helm/neokart/values-${env_name}.yaml.example"
+            helm template neokart ./helm/neokart -n neokart -f "./helm/neokart/values-${env_name}.yaml.example" > "/tmp/rendered-${env_name}.yaml"
+          done
+
+      - name: Publish quality & Helm validation summary
+        run: |
+          {
+            echo "## Code Quality & Helm Validation"
+            echo ""
+            echo "- Docker Compose configuration: **Valid**"
+            echo "- Microservice Dockerfiles (6/6): **Valid**"
+            echo "- Helm chart lint & template rendering (\`dev\`, \`stage\`, \`prod\`): **Passed**"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  docker-build-and-trivy-scan:
+    name: Build & Trivy Scan (${{ matrix.service }})
+    needs: code-quality-and-helm-lint
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/stage' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: frontend
+            context: frontend
+            repository: neokart-frontend
+            build_args: --build-arg VITE_API_URL=
+          - service: api-gateway
+            context: api-gateway
+            repository: neokart-api-gateway
+            build_args: ""
+          - service: auth-service
+            context: services/auth-service
+            repository: neokart-auth-service
+            build_args: ""
+          - service: catalog-service
+            context: services/catalog-service
+            repository: neokart-catalog-service
+            build_args: ""
+          - service: order-service
+            context: services/order-service
+            repository: neokart-order-service
+            build_args: ""
+          - service: notification-worker
+            context: services/notification-worker
+            repository: neokart-notification-worker
+            build_args: ""
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Resolve environment image tag
+        id: env-tag
+        run: |
+          case "${GITHUB_REF_NAME}" in
+            develop) echo "tag=dev" >> "$GITHUB_OUTPUT" ;;
+            stage)   echo "tag=stage" >> "$GITHUB_OUTPUT" ;;
+            main)    echo "tag=prod" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "Unsupported branch '${GITHUB_REF_NAME}'." >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN || 'arn:aws:iam::211125412817:role/neokart-prod-github-actions-role' }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build Docker image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: ${{ matrix.repository }}
+          IMAGE_TAG: ${{ github.sha }}
+          ENV_TAG: ${{ steps.env-tag.outputs.tag }}
+          BUILD_CONTEXT: ${{ matrix.context }}
+          BUILD_ARGS: ${{ matrix.build_args }}
+        run: |
+          docker build $BUILD_ARGS \
+            --tag "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" \
+            --tag "$ECR_REGISTRY/$ECR_REPOSITORY:$ENV_TAG" \
+            "$BUILD_CONTEXT"
+
+      - name: Run Trivy vulnerability scan (table)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: "${{ steps.login-ecr.outputs.registry }}/${{ matrix.repository }}:${{ github.sha }}"
+          format: "table"
+          # Set exit-code to "1" to fail builds when fixable CRITICAL/HIGH CVEs are found.
+          exit-code: "0"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL,HIGH"
+
+      - name: Generate Trivy vulnerability summary (JSON)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: "${{ steps.login-ecr.outputs.registry }}/${{ matrix.repository }}:${{ github.sha }}"
+          format: "json"
+          output: "trivy-results.json"
+          exit-code: "0"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL,HIGH"
+
+      - name: Write Trivy summary to step summary
+        env:
+          SERVICE_NAME: ${{ matrix.service }}
+          IMAGE_REF: ${{ steps.login-ecr.outputs.registry }}/${{ matrix.repository }}:${{ github.sha }}
+          ENV_TAG: ${{ steps.env-tag.outputs.tag }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          import os
+
+          counts = {"CRITICAL": 0, "HIGH": 0}
+          with open("trivy-results.json", encoding="utf-8") as fh:
+              report = json.load(fh)
+          for result in report.get("Results", []):
+              for vuln in result.get("Vulnerabilities") or []:
+                  sev = vuln.get("Severity", "")
+                  if sev in counts:
+                      counts[sev] += 1
+
+          print(f"### Trivy Security Scan: `{os.environ['SERVICE_NAME']}`\n")
+          print("| Service | Image Ref | Env Tag | Fixable CRITICAL | Fixable HIGH |")
+          print("| --- | --- | --- | ---: | ---: |")
+          print(
+              f"| `{os.environ['SERVICE_NAME']}` | `{os.environ['IMAGE_REF']}` | "
+              f"`{os.environ['ENV_TAG']}` | {counts['CRITICAL']} | {counts['HIGH']} |"
+          )
+          PY
+
+      - name: Push immutable SHA & environment tags to ECR
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: ${{ matrix.repository }}
+          IMAGE_TAG: ${{ github.sha }}
+          ENV_TAG: ${{ steps.env-tag.outputs.tag }}
+        run: |
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$ENV_TAG"
+
+  deploy-dev-eks:
+    name: Deploy to Dev EKS (neokart-dev-eks)
+    needs: docker-build-and-trivy-scan
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop'
+    environment:
+      name: dev
+      url: https://dev.neokartapp.in
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN || 'arn:aws:iam::211125412817:role/neokart-dev-github-actions-role' }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+
+      - name: Update kubeconfig for neokart-dev-eks
+        run: aws eks update-kubeconfig --region "$AWS_REGION" --name neokart-dev-eks
+
+      - name: Deploy & verify NEOKART on neokart-dev-eks
+        env:
+          VALUES_FILE: ./helm/neokart/values-dev.yaml.example
+          CLUSTER_NAME: neokart-dev-eks
+          ENV_NAME: dev
+          APP_HOST: dev.neokartapp.in
+          IMAGE_TAG: ${{ github.sha }}
+          RDS_ENDPOINT: ${{ secrets.RDS_ENDPOINT }}
+          REDIS_ENDPOINT: ${{ secrets.REDIS_ENDPOINT }}
+          RABBITMQ_ENDPOINT: ${{ secrets.RABBITMQ_ENDPOINT }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          MQ_PASSWORD: ${{ secrets.MQ_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          MEDIA_S3_BUCKET: ${{ secrets.MEDIA_S3_BUCKET }}
+          MEDIA_CDN_URL: ${{ secrets.MEDIA_CDN_URL }}
+        run: bash ./.github/scripts/deploy-helm.sh
+
+  deploy-stage-eks:
+    name: Deploy to Stage EKS (neokart-stage-eks)
+    needs: docker-build-and-trivy-scan
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/stage'
+    environment:
+      name: stage
+      url: https://stage.neokartapp.in
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN || 'arn:aws:iam::211125412817:role/neokart-stage-github-actions-role' }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+
+      - name: Update kubeconfig for neokart-stage-eks
+        run: aws eks update-kubeconfig --region "$AWS_REGION" --name neokart-stage-eks
+
+      - name: Deploy & verify NEOKART on neokart-stage-eks
+        env:
+          VALUES_FILE: ./helm/neokart/values-stage.yaml.example
+          CLUSTER_NAME: neokart-stage-eks
+          ENV_NAME: stage
+          APP_HOST: stage.neokartapp.in
+          IMAGE_TAG: ${{ github.sha }}
+          RDS_ENDPOINT: ${{ secrets.RDS_ENDPOINT }}
+          REDIS_ENDPOINT: ${{ secrets.REDIS_ENDPOINT }}
+          RABBITMQ_ENDPOINT: ${{ secrets.RABBITMQ_ENDPOINT }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          MQ_PASSWORD: ${{ secrets.MQ_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          MEDIA_S3_BUCKET: ${{ secrets.MEDIA_S3_BUCKET }}
+          MEDIA_CDN_URL: ${{ secrets.MEDIA_CDN_URL }}
+        run: bash ./.github/scripts/deploy-helm.sh
+
+  deploy-prod-eks:
+    name: Deploy to Prod EKS (neokart-prod-eks)
+    needs: docker-build-and-trivy-scan
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    environment:
+      name: production
+      url: https://neokartapp.in
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN || 'arn:aws:iam::211125412817:role/neokart-prod-github-actions-role' }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+
+      - name: Update kubeconfig for neokart-prod-eks
+        run: aws eks update-kubeconfig --region "$AWS_REGION" --name neokart-prod-eks
+
+      - name: Deploy & verify NEOKART on neokart-prod-eks
+        env:
+          VALUES_FILE: ./helm/neokart/values-prod.yaml.example
+          CLUSTER_NAME: neokart-prod-eks
+          ENV_NAME: production
+          APP_HOST: neokartapp.in
+          IMAGE_TAG: ${{ github.sha }}
+          RDS_ENDPOINT: ${{ secrets.RDS_ENDPOINT }}
+          REDIS_ENDPOINT: ${{ secrets.REDIS_ENDPOINT }}
+          RABBITMQ_ENDPOINT: ${{ secrets.RABBITMQ_ENDPOINT }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          MQ_PASSWORD: ${{ secrets.MQ_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          MEDIA_S3_BUCKET: ${{ secrets.MEDIA_S3_BUCKET }}
+          MEDIA_CDN_URL: ${{ secrets.MEDIA_CDN_URL }}
+        run: bash ./.github/scripts/deploy-helm.sh

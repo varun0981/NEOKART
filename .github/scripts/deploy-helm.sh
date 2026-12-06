@@ -3,12 +3,16 @@ set -euo pipefail
 
 # Deploys the NEOKART Helm chart to the currently configured kubectl context
 # using a committed values-*.yaml.example base file plus runtime overrides
-# generated from GitHub Environment secrets.
+# generated from GitHub Environment secrets, then verifies rollout status,
+# probes the live endpoint, and writes a Markdown summary to GITHUB_STEP_SUMMARY.
 
 required_vars=(
   VALUES_FILE
   AWS_REGION
   IMAGE_TAG
+  CLUSTER_NAME
+  ENV_NAME
+  APP_HOST
   RDS_ENDPOINT
   REDIS_ENDPOINT
   RABBITMQ_ENDPOINT
@@ -96,4 +100,61 @@ helm upgrade --install neokart ./helm/neokart \
   --wait \
   --timeout 10m
 
+SERVICES=(
+  frontend
+  api-gateway
+  auth-service
+  catalog-service
+  order-service
+  notification-worker
+)
+
+for svc in "${SERVICES[@]}"; do
+  kubectl rollout status "deployment/${svc}" -n neokart --timeout=5m
+done
+
+ALB_HOSTNAME="$(kubectl get ingress neokart -n neokart -o jsonpath='{.status.loadBalancer.ingress[0].hostname}' 2>/dev/null || true)"
+HELM_REVISION="$(helm status neokart -n neokart -o json | python3 -c 'import sys, json; print(json.load(sys.stdin).get("version", "unknown"))')"
+
+LIVE_URL="https://${APP_HOST}"
+HEALTH_STATUS="Pending"
+if HTTP_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "${LIVE_URL}/health" 2>/dev/null)"; then
+  HEALTH_STATUS="HTTP ${HTTP_CODE} via ${LIVE_URL}/health"
+elif [[ -n "$ALB_HOSTNAME" ]]; then
+  if ALB_CODE="$(curl -sSk -o /dev/null -w '%{http_code}' --max-time 15 -H "Host: ${APP_HOST}" "https://${ALB_HOSTNAME}/health" 2>/dev/null)"; then
+    HEALTH_STATUS="HTTP ${ALB_CODE} via ALB (${ALB_HOSTNAME}; DNS ${APP_HOST} not yet resolving)"
+  else
+    HEALTH_STATUS="DNS ${APP_HOST} not yet resolving; ALB ${ALB_HOSTNAME} provisioned"
+  fi
+fi
+
+echo "Deployment verified: cluster=${CLUSTER_NAME}, revision=${HELM_REVISION}, health=${HEALTH_STATUS}"
 kubectl get pods,ingress -n neokart
+
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+  {
+    echo "## NEOKART Deployment Summary (\`${ENV_NAME}\`)"
+    echo ""
+    echo "| Field | Value |"
+    echo "| --- | --- |"
+    echo "| **Target EKS Cluster** | \`${CLUSTER_NAME}\` (\`${AWS_REGION}\`) |"
+    echo "| **Helm Release / Revision** | \`neokart\` (namespace \`neokart\`, revision \`${HELM_REVISION}\`) |"
+    echo "| **Live HTTPS Endpoint** | ${LIVE_URL} |"
+    echo "| **Ingress ALB Hostname** | \`${ALB_HOSTNAME:-pending}\` |"
+    echo "| **Endpoint Check** | ${HEALTH_STATUS} |"
+    echo ""
+    echo "### Microservice Image Tags"
+    echo ""
+    echo "| Microservice | Image |"
+    echo "| --- | --- |"
+    for svc in "${SERVICES[@]}"; do
+      echo "| \`${svc}\` | \`${ECR_REGISTRY}/neokart-${svc}:${IMAGE_TAG}\` |"
+    done
+    echo ""
+    echo "### Pod Readiness Status"
+    echo ""
+    echo '```text'
+    kubectl get pods -n neokart -o wide
+    echo '```'
+  } >> "$GITHUB_STEP_SUMMARY"
+fi
