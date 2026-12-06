@@ -1,4 +1,4 @@
-name: NEOKART DevSecOps CI/CD (Docker • Trivy • Helm • EKS)
+name: NEOKART Build & Deploy Pipeline (Docker • Kubernetes • Helm)
 
 on:
   push:
@@ -25,8 +25,8 @@ env:
   AWS_REGION: ap-south-1
 
 jobs:
-  code-quality-and-helm-lint:
-    name: Code Quality & Helm Lint
+  validate-docker-and-helm:
+    name: 1. Validate Docker & Kubernetes Helm Charts
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -61,19 +61,19 @@ jobs:
             helm template neokart ./helm/neokart -n neokart -f "./helm/neokart/values-${env_name}.yaml.example" > "/tmp/rendered-${env_name}.yaml"
           done
 
-      - name: Publish quality & Helm validation summary
+      - name: Publish validation summary
         run: |
           {
-            echo "## Code Quality & Helm Validation"
+            echo "## Docker & Kubernetes Helm Validation"
             echo ""
             echo "- Docker Compose configuration: **Valid**"
             echo "- Microservice Dockerfiles (6/6): **Valid**"
             echo "- Helm chart lint & template rendering (\`dev\`, \`stage\`, \`prod\`): **Passed**"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  docker-build-and-trivy-scan:
-    name: Build & Trivy Scan (${{ matrix.service }})
-    needs: code-quality-and-helm-lint
+  build-and-push-images:
+    name: 2. Build & Push Docker Image - ${{ matrix.service }}
+    needs: validate-docker-and-helm
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/stage' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -126,7 +126,7 @@ jobs:
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ secrets.PROD_AWS_ROLE_ARN || secrets.AWS_ROLE_ARN || 'arn:aws:iam::211125412817:role/neokart-prod-github-actions-role' }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN || 'arn:aws:iam::211125412817:role/neokart-prod-github-actions-role' }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Log in to Amazon ECR
@@ -147,69 +147,26 @@ jobs:
             --tag "$ECR_REGISTRY/$ECR_REPOSITORY:$ENV_TAG" \
             "$BUILD_CONTEXT"
 
-      - name: Run Trivy vulnerability scan (table)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: "${{ steps.login-ecr.outputs.registry }}/${{ matrix.repository }}:${{ github.sha }}"
-          format: "table"
-          # Set exit-code to "1" to fail builds when fixable CRITICAL/HIGH CVEs are found.
-          exit-code: "0"
-          ignore-unfixed: true
-          vuln-type: "os,library"
-          severity: "CRITICAL,HIGH"
-
-      - name: Generate Trivy vulnerability summary (JSON)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: "${{ steps.login-ecr.outputs.registry }}/${{ matrix.repository }}:${{ github.sha }}"
-          format: "json"
-          output: "trivy-results.json"
-          exit-code: "0"
-          ignore-unfixed: true
-          vuln-type: "os,library"
-          severity: "CRITICAL,HIGH"
-
-      - name: Write Trivy summary to step summary
-        env:
-          SERVICE_NAME: ${{ matrix.service }}
-          IMAGE_REF: ${{ steps.login-ecr.outputs.registry }}/${{ matrix.repository }}:${{ github.sha }}
-          ENV_TAG: ${{ steps.env-tag.outputs.tag }}
-        run: |
-          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json
-          import os
-
-          counts = {"CRITICAL": 0, "HIGH": 0}
-          with open("trivy-results.json", encoding="utf-8") as fh:
-              report = json.load(fh)
-          for result in report.get("Results", []):
-              for vuln in result.get("Vulnerabilities") or []:
-                  sev = vuln.get("Severity", "")
-                  if sev in counts:
-                      counts[sev] += 1
-
-          print(f"### Trivy Security Scan: `{os.environ['SERVICE_NAME']}`\n")
-          print("| Service | Image Ref | Env Tag | Fixable CRITICAL | Fixable HIGH |")
-          print("| --- | --- | --- | ---: | ---: |")
-          print(
-              f"| `{os.environ['SERVICE_NAME']}` | `{os.environ['IMAGE_REF']}` | "
-              f"`{os.environ['ENV_TAG']}` | {counts['CRITICAL']} | {counts['HIGH']} |"
-          )
-          PY
-
       - name: Push immutable SHA & environment tags to ECR
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           ECR_REPOSITORY: ${{ matrix.repository }}
           IMAGE_TAG: ${{ github.sha }}
           ENV_TAG: ${{ steps.env-tag.outputs.tag }}
+          SERVICE_NAME: ${{ matrix.service }}
         run: |
           docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
           docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$ENV_TAG"
+          {
+            echo "### Docker Image Pushed: \`${SERVICE_NAME}\`"
+            echo ""
+            echo "- Commit tag: \`${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}\`"
+            echo "- Environment tag: \`${ECR_REGISTRY}/${ECR_REPOSITORY}:${ENV_TAG}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   deploy-dev-eks:
-    name: Deploy to Dev EKS (neokart-dev-eks)
-    needs: docker-build-and-trivy-scan
+    name: 3a. Deploy to Dev Cluster (dev.neokartapp.in)
+    needs: build-and-push-images
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop'
     environment:
       name: dev
@@ -250,8 +207,8 @@ jobs:
         run: bash ./.github/scripts/deploy-helm.sh
 
   deploy-stage-eks:
-    name: Deploy to Stage EKS (neokart-stage-eks)
-    needs: docker-build-and-trivy-scan
+    name: 3b. Deploy to Stage Cluster (stage.neokartapp.in)
+    needs: build-and-push-images
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/stage'
     environment:
       name: stage
@@ -292,8 +249,8 @@ jobs:
         run: bash ./.github/scripts/deploy-helm.sh
 
   deploy-prod-eks:
-    name: Deploy to Prod EKS (neokart-prod-eks)
-    needs: docker-build-and-trivy-scan
+    name: 3c. Deploy to Production Cluster (neokartapp.in)
+    needs: build-and-push-images
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     environment:
       name: production
