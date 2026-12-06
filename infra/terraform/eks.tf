@@ -42,7 +42,7 @@ module "eks" {
       capacity_type  = local.env_config.node_capacity_type
 
       min_size     = local.env_config.node_min_size
-      max_size     = local.env_config.node_max_size
+      max_size     = coalesce(var.eks_max_size, local.env_config.node_max_size)
       desired_size = local.env_config.node_desired_size
 
       disk_size  = 30

@@ -111,3 +111,9 @@ variable "create_ecr_repositories" {
   type        = bool
   default     = false
 }
+
+variable "eks_max_size" {
+  description = "Optional override for EKS managed node group maximum node count."
+  type        = number
+  default     = null
+}

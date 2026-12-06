@@ -15,3 +15,4 @@ acm_certificate_arn         = "arn:aws:acm:ap-south-1:211125412817:certificate/e
 github_repository           = "varun0981/NEOKART"
 create_github_oidc_provider = false
 create_ecr_repositories     = false
+eks_max_size                = 4
